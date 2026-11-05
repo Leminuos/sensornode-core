@@ -60,6 +60,10 @@ std::string handle_command(const std::string& line, Store& store) {
             return to_line(error_reply(std::move(reply), err));
         }
         reply["ok"] = true;
+    } else if (cmd == "reset") {
+        if (!store.reset()) return to_line(error_reply(std::move(reply), "save failed"));
+        reply["ok"]       = true;
+        reply["settings"] = store.values();
     } else {
         return to_line(error_reply(std::move(reply), "unknown command"));
     }

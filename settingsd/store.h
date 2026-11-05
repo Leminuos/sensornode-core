@@ -25,9 +25,12 @@ public:
     // Trả về nullptr nếu thành công, ngược lại là lý do từ chối.
     const char* set(const std::string& key, const nlohmann::json& value);
 
+    bool reset();
+
     void flush();
 
 private:
+    void load_defaults();
     void load();
     bool save();
 

@@ -3,7 +3,10 @@
 #include "common/atomic_file.h"
 #include "common/log.h"
 
+#include <algorithm>
+#include <cctype>
 #include <chrono>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -19,15 +22,23 @@ using namespace std::chrono_literals;
 
 constexpr auto kSaveDelay = 2s;
 
+constexpr std::size_t kMaxText = 64;
+
 struct Spec {
     const char*         key;
     json                fallback;
     std::pair<int, int> range;
+    json                choices = json::array();
 };
 
 const Spec kSchema[] = {
-    {"brightness", 72,    {0, 100}},
-    {"auto_mode",  false, {}},
+    {"brightness",       72,                 {0, 100}},
+    {"auto_mode",        false,              {}},
+    {"auto_dim_min",     5,                  {0, 60}},
+    {"temperature_unit", "C",                {}, {"C", "F"}},
+    {"language",         "vi",               {}, {"vi", "en"}},
+    {"location",         "Hanoi",            {}},
+    {"timezone",         "Asia/Ho_Chi_Minh", {}},
 };
 
 const Spec* find_spec(const std::string& key) {
@@ -37,8 +48,21 @@ const Spec* find_spec(const std::string& key) {
     return nullptr;
 }
 
+bool valid_text(const std::string& s) {
+    if (s.empty() || s.size() > kMaxText || s.front() == '/' || s.find("..") != std::string::npos) return false;
+    for (const char c : s) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && !std::strchr(" _-+./", c)) return false;
+    }
+    return true;
+}
+
 bool valid(const Spec& spec, const json& v) {
     if (spec.fallback.is_boolean()) return v.is_boolean();
+    if (spec.fallback.is_string()) {
+        if (!v.is_string()) return false;
+        if (!spec.choices.empty()) return std::find(spec.choices.begin(), spec.choices.end(), v) != spec.choices.end();
+        return valid_text(v.get_ref<const std::string&>());
+    }
     if (!v.is_number_integer()) return false;
     const auto n = v.get<long long>();
     return n >= spec.range.first && n <= spec.range.second;
@@ -60,8 +84,12 @@ Store::Store(EventLoop& loop, std::string path)
     load();
 }
 
-void Store::load() {
+void Store::load_defaults() {
     for (const Spec& s : kSchema) values_[s.key] = s.fallback;
+}
+
+void Store::load() {
+    load_defaults();
 
     if (!std::filesystem::exists(path_)) return;
 
@@ -94,6 +122,14 @@ const char* Store::set(const std::string& key, const json& value) {
         save_timer_.start_oneshot(kSaveDelay);
     }
     return nullptr;
+}
+
+bool Store::reset() {
+    save_timer_.stop();
+    root_ = json::object();
+    load_defaults();
+    dirty_ = !save();
+    return !dirty_;
 }
 
 void Store::flush() {

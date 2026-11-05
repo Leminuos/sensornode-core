@@ -5,7 +5,7 @@ Tài liệu mô tả cách client nói chuyện với các daemon của sensorno
 | Daemon | Socket | Quyền | Lệnh |
 |---|---|---|---|
 | telemetryd | `/run/sensornode/telemetry.sock` | `sensornode` | `ping`, `get_latest` |
-| settingsd | `/run/sensornode/settings.sock` | `sensornode` | `ping`, `set` |
+| settingsd | `/run/sensornode/settings.sock` | `sensornode` | `ping`, `set`, `reset` |
 | displayd | `/run/sensornode/display.sock` | root | `ping`, `set_brightness` |
 | otad | `/run/sensornode/ota.sock` | root | `ping`, `status`, `install`, `reboot` |
 
@@ -261,6 +261,13 @@ sequenceDiagram
 |---|---|---|---|
 | `brightness` | int | `72` | `0` đến `100` |
 | `auto_mode` | bool | `false` | `true`, `false` |
+| `auto_dim_min` | int | `5` | `0` đến `60` |
+| `temperature_unit` | string | `"C"` | `"C"`, `"F"` |
+| `language` | string | `"vi"` | `"vi"`, `"en"` |
+| `location` | string | `"Hanoi"` | Id thành phố do UI định nghĩa |
+| `timezone` | string | `"Asia/Ho_Chi_Minh"` | Tên IANA |
+
+`location` và `timezone` tách riêng vì nhiều thành phố dùng chung một timezone.
 
 ### Daemon tự gửi: `hello`
 
@@ -268,8 +275,13 @@ sequenceDiagram
 {
     "daemon": "settingsd",
     "settings": {
+        "auto_dim_min": 5,
         "auto_mode": false,
-        "brightness": 72
+        "brightness": 72,
+        "language": "vi",
+        "location": "Hanoi",
+        "temperature_unit": "C",
+        "timezone": "Asia/Ho_Chi_Minh"
     },
     "type": "hello",
     "version": "0.1.0"
@@ -306,6 +318,43 @@ sequenceDiagram
 |---|---|
 | `unknown key` | Thiếu `key` hoặc key không có trong bảng thông số |
 | `invalid value` | Thiếu `value`, sai kiểu hoặc ngoài khoảng |
+
+### Lệnh `reset`
+
+Đưa mọi thông số về mặc định và ghi file ngay, không chờ như `set`. Key không có trong bảng cũng bị xoá khỏi file.
+
+**Client gửi**
+
+```json
+{
+    "cmd": "reset",
+    "id": 3
+}
+```
+
+**Daemon trả về** settings sau khi reset, cùng dạng với `hello`:
+
+```json
+{
+    "cmd": "reset",
+    "id": 3,
+    "ok": true,
+    "settings": {
+        "auto_dim_min": 5,
+        "auto_mode": false,
+        "brightness": 72,
+        "language": "vi",
+        "location": "Hanoi",
+        "temperature_unit": "C",
+        "timezone": "Asia/Ho_Chi_Minh"
+    },
+    "type": "reply"
+}
+```
+
+| `error` | Nguyên nhân |
+|---|---|
+| `save failed` | Không ghi được file. Giá trị trong bộ nhớ đã về mặc định và sẽ được ghi lại ở lần `set` hoặc khi dừng daemon |
 
 settingsd không có event. Thay đổi từ một client không được báo cho các client khác; giá trị mới chỉ có trong `hello` của lần kết nối sau.
 
