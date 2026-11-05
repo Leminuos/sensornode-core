@@ -6,7 +6,6 @@ Tài liệu mô tả cách client nói chuyện với các daemon của sensorno
 |---|---|---|---|
 | telemetryd | `/run/sensornode/telemetry.sock` | `sensornode` | `ping`, `get_latest` |
 | settingsd | `/run/sensornode/settings.sock` | `sensornode` | `ping`, `set`, `reset` |
-| displayd | `/run/sensornode/display.sock` | root | `ping`, `set_brightness` |
 | otad | `/run/sensornode/ota.sock` | root | `ping`, `status`, `install`, `reboot` |
 
 ```mermaid
@@ -14,22 +13,19 @@ flowchart LR
     UI[UI / client]
     T[telemetryd]
     S[settingsd]
-    D[displayd]
     O[otad]
     B[(MQTT broker)]
 
     UI <-->|telemetry.sock| T
     UI <-->|settings.sock| S
-    UI <-->|display.sock| D
     UI <-->|ota.sock| O
-    D -->|đọc brightness lúc khởi động| S
     T -->|publish telemetry, status| B
     B -->|ota/latest| O
 ```
 
 ## Một phiên kết nối
 
-Bốn daemon dùng chung trình tự này:
+Ba daemon dùng chung trình tự này:
 
 ```mermaid
 sequenceDiagram
@@ -357,69 +353,6 @@ sequenceDiagram
 | `save failed` | Không ghi được file. Giá trị trong bộ nhớ đã về mặc định và sẽ được ghi lại ở lần `set` hoặc khi dừng daemon |
 
 settingsd không có event. Thay đổi từ một client không được báo cho các client khác; giá trị mới chỉ có trong `hello` của lần kết nối sau.
-
-## displayd
-
-Điều khiển đèn nền màn hình.
-
-```mermaid
-sequenceDiagram
-    participant S as settingsd
-    participant D as displayd
-    participant C as Client
-
-    Note over D: khởi động
-    D->>S: kết nối
-    S-->>D: hello (brightness)
-    Note over D: áp dụng brightness, sau 1 giây không có thì dùng 72
-
-    C->>D: kết nối
-    D-->>C: hello
-    C->>D: set_brightness value=40
-    D-->>C: reply ok=true
-```
-
-### Daemon tự gửi: `hello`
-
-```json
-{
-    "daemon": "displayd",
-    "type": "hello",
-    "version": "0.1.0"
-}
-```
-
-### Lệnh `set_brightness`
-
-Đặt độ sáng ngay, không lưu.
-
-**Client gửi**
-
-```json
-{
-    "cmd": "set_brightness",
-    "id": 2,
-    "value": 40
-}
-```
-
-**Daemon trả về**
-
-```json
-{
-    "cmd": "set_brightness",
-    "id": 2,
-    "ok": true,
-    "type": "reply"
-}
-```
-
-| `error` | Nguyên nhân |
-|---|---|
-| `invalid value` | `value` không phải số nguyên từ `0` đến `100` |
-| `backlight write failed` | Ghi sysfs backlight lỗi |
-
-Muốn giữ độ sáng qua reboot thì gửi thêm `set` với key `brightness` tới settingsd.
 
 ## otad
 
