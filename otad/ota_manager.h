@@ -3,6 +3,7 @@
 #include "otad/installer.h"
 #include "otad/ota_types.h"
 #include "otad/rebooter.h"
+#include "otad/rollback.h"
 #include "otad/system_info.h"
 
 #include <functional>
@@ -17,7 +18,7 @@ public:
     using ChangeHandler = std::function<void(OtaChange, const Snapshot&)>;
 
     OtaManager(std::unique_ptr<Installer> installer, std::unique_ptr<Rebooter> rebooter,
-               const SystemInfo& sys, const SystemStatus& status);
+               const SystemInfo& sys, const SystemStatus& status, std::string pending_path = {});
 
     OtaManager(const OtaManager&) = delete;
     OtaManager& operator=(const OtaManager&) = delete;
@@ -27,6 +28,8 @@ public:
 
     // Chỉ nhận ở done.
     Error reboot() { return dispatch({EventType::reboot}); }
+
+    void dismiss_rollback();
 
     // Manifest mới nhận, nullopt khi manifest bị xoá; chỉ giữ nếu mới hơn bản đang chạy.
     void offer(std::optional<Manifest> m);
@@ -61,6 +64,7 @@ private:
 
     std::unique_ptr<Installer> installer_;
     std::unique_ptr<Rebooter>  rebooter_;
+    RollbackMarker             marker_;
     const SystemInfo&          sys_;
     std::optional<std::string> running_version_;
     bool                       force_update_ = false;

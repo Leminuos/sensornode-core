@@ -284,6 +284,41 @@ class StatusTest(OtadTestCase):
         self.assertFalse(os.path.exists(o.sock))
 
 
+class RollbackTest(OtadTestCase):
+    def start(self, pending, **env):
+        o = Otad(os.path.join(WORKDIR, self._testMethodName), (), **env)
+        self.addCleanup(o.kill)
+        self.marker = os.path.join(o.dir, "pending-version")
+        with open(self.marker, "w") as f:
+            f.write(pending + "\n")
+        return o.start()
+
+    def test_rolled_back_until_dismissed(self):
+        c = self.connect(self.start("0.3.0"))
+        self.assertEqual(c.hello["ota"]["rolled_back"], "0.3.0")
+        self.assertEqual(c.cmd({"cmd": "status"})["ota"]["rolled_back"], "0.3.0")
+
+        self.assertTrue(c.cmd({"cmd": "dismiss_rollback", "id": 4})["ok"])
+        self.assertIsNone(c.wait_type("rollback")["ota"]["rolled_back"])
+        self.assertFalse(os.path.exists(self.marker))
+        self.assertTrue(c.cmd({"cmd": "dismiss_rollback"})["ok"])
+
+    def test_committed_clears_marker(self):
+        c = self.connect(self.start("0.2.0"))
+        self.assertIsNone(c.hello["ota"]["rolled_back"])
+        self.assertFalse(os.path.exists(self.marker))
+
+    def test_trial_boot_keeps_marker(self):
+        c = self.connect(self.start("0.3.0", running="B", active_slot="B", ustate="1"))
+        self.assertIsNone(c.hello["ota"]["rolled_back"])
+        self.assertTrue(os.path.exists(self.marker))
+
+    def test_no_marker(self):
+        c = self.connect(self.otad())
+        self.assertIsNone(c.hello["ota"]["rolled_back"])
+        self.assertIsNone(c.hello["ota"]["version"])
+
+
 class StateMachineTest(OtadTestCase):
     URL = "http://host:8000/release/x-0.3.0.swu"
 
@@ -559,7 +594,10 @@ class MqttTest(OtadTestCase):
         self.assertTrue(c.cmd({"cmd": "install"})["ok"])
         done = c.wait_state("done")[-1]["ota"]
         self.assertEqual(done["url"], manifest("0.3.0")["url"])
+        self.assertEqual(done["version"], "0.3.0")
         self.assertIsNone(done["available"])
+        with open(os.path.join(WORKDIR, self._testMethodName, "pending-version")) as f:
+            self.assertEqual(f.read(), "0.3.0\n")
 
     def test_live_updates(self):
         b = self.broker()

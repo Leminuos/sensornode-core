@@ -9,7 +9,7 @@
 
 namespace sensornode::ota {
 
-enum class CommandType { invalid, ping, status, install, reboot };
+enum class CommandType { invalid, ping, status, install, reboot, dismiss_rollback };
 
 struct Command {
     CommandType    type  = CommandType::invalid;

@@ -48,6 +48,9 @@ std::string ControlServer::execute(const Command& cmd) {
     case CommandType::status:  return make_status_reply(cmd, ota_.snapshot(), sys_.read());
     case CommandType::install: return make_reply(cmd, ota_.install(cmd.url));
     case CommandType::reboot:  return make_reply(cmd, ota_.reboot());
+    case CommandType::dismiss_rollback:
+        ota_.dismiss_rollback();
+        return make_reply(cmd, Error::none);
     }
     return make_reply(cmd, Error::unknown_command);
 }

@@ -6,7 +6,7 @@ Tài liệu mô tả cách client nói chuyện với các daemon của sensorno
 |---|---|---|---|
 | telemetryd | `/run/sensornode/telemetry.sock` | `sensornode` | `ping`, `get_latest`, `set_interval` |
 | settingsd | `/run/sensornode/settings.sock` | `sensornode` | `ping`, `set`, `reset` |
-| otad | `/run/sensornode/ota.sock` | root | `ping`, `status`, `install`, `reboot` |
+| otad | `/run/sensornode/ota.sock` | root | `ping`, `status`, `install`, `reboot`, `dismiss_rollback` |
 | powerd | `/run/sensornode/power.sock` | root | `ping`, `reboot` |
 
 ```mermaid
@@ -436,8 +436,10 @@ Trạng thái OTA, có mặt trong `hello`, reply của `status` và mọi event
     },
     "error": null,
     "percent": 40,
+    "rolled_back": null,
     "state": "downloading",
-    "url": "http://192.168.137.10:8000/release/x-0.3.0.swu"
+    "url": "http://192.168.137.10:8000/release/x-0.3.0.swu",
+    "version": "0.3.0"
 }
 ```
 
@@ -447,7 +449,11 @@ Trạng thái OTA, có mặt trong `hello`, reply của `status` và mọi event
 | `percent` | `0` đến `100` khi đang tải hoặc cài, `100` ở `done` và `rebooting`, còn lại `null` |
 | `url` | url của lần cài gần nhất, `null` nếu chưa cài |
 | `error` | Lỗi cài ở `failed`, hoặc lỗi lệnh reboot ở `done`. Còn lại `null` |
+| `version` | Version đang cài, `null` nếu cài theo url ngoài manifest |
+| `rolled_back` | Version vừa bị U-Boot rollback, `null` nếu không có hoặc đã `dismiss_rollback` |
 | `available` | Manifest bản mới hơn firmware đang chạy, `null` nếu không có |
+
+Cài xong, otad ghi `version` vào `--pending-file`. Lần boot sau, nếu `ustate=0` mà `sw_version` khác version đó thì bản mới đã bị rollback. Cài lại đúng version đang chạy thì không phát hiện được.
 
 `available` độc lập với `state`: ở `failed` vẫn có thể có bản mới để cài lại.
 
@@ -469,6 +475,7 @@ Trạng thái OTA, có mặt trong `hello`, reply của `status` và mọi event
 | `state` | `ota.state` đổi |
 | `progress` | `ota.percent` đổi trong lúc tải hoặc cài |
 | `available` | `ota.available` đổi, ví dụ có manifest mới qua MQTT |
+| `rollback` | `ota.rolled_back` bị xoá bởi `dismiss_rollback` |
 
 ```json
 {
@@ -584,6 +591,10 @@ Khởi động vào slot vừa cài, chỉ nhận ở `done`.
     "type": "reply"
 }
 ```
+
+### Lệnh `dismiss_rollback`
+
+Client đã báo rollback cho người dùng. otad xoá marker và `ota.rolled_back`, luôn trả `ok`.
 
 ### Lỗi
 

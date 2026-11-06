@@ -70,7 +70,8 @@ def otad_args(outdir):
     return ["-s", os.path.join(outdir, "ota.sock"),
             "-w", os.path.join(outdir, "sw-versions"),
             "-e", os.path.join(outdir, "fw_env.config"),
-            "-k", os.path.join(outdir, "cmdline")]
+            "-k", os.path.join(outdir, "cmdline"),
+            "-d", os.path.join(outdir, "pending-version")]
 
 
 def main():

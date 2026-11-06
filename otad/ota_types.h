@@ -49,9 +49,11 @@ struct Snapshot {
     int         percent = 0;
     std::string url;
     std::string error;
+    std::string version;        // version đang cài, rỗng nếu cài theo url ngoài manifest
+    std::string rolled_back;    // version vừa bị U-Boot rollback, rỗng nếu không có
     std::optional<Manifest> available;
 };
 
-enum class OtaChange { state, progress, available };
+enum class OtaChange { state, progress, available, rollback };
 
 } // namespace sensornode::ota

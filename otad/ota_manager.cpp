@@ -34,15 +34,17 @@ const char* to_string(OtaState s) {
 }
 
 OtaManager::OtaManager(std::unique_ptr<Installer> installer, std::unique_ptr<Rebooter> rebooter,
-                       const SystemInfo& sys, const SystemStatus& status)
+                       const SystemInfo& sys, const SystemStatus& status, std::string pending_path)
     : installer_(std::move(installer)),
       rebooter_(std::move(rebooter)),
+      marker_(std::move(pending_path)),
       sys_(sys),
       running_version_(status.sw_version) {
     if (status.reboot_pending()) {
         snap_.state   = OtaState::done;
         snap_.percent = 100;
     }
+    snap_.rolled_back = marker_.check(status);
 
     installer_->on_event([this](const Event& e) { dispatch(e); });
     rebooter_->on_event([this](const Event& e) { dispatch(e); });
@@ -165,6 +167,7 @@ Error OtaManager::begin_install(const std::string& url) {
     if (sys_.read().trial_boot()) return Error::trial_boot;
 
     snap_.url     = target;
+    snap_.version = snap_.available && snap_.available->url == target ? snap_.available->version : std::string();
     snap_.error.clear();
     snap_.percent = 0;
     SN_LOG_NOTICE("ota", "install started url=%s", log::quote(target).c_str());
@@ -187,8 +190,17 @@ void OtaManager::begin_reboot() {
 void OtaManager::finish_install() {
     snap_.percent = 100;
     SN_LOG_NOTICE("ota", "install succeeded url=%s", log::quote(snap_.url).c_str());
+    marker_.record(snap_.version);
     if (snap_.available && snap_.available->url == snap_.url) snap_.available.reset();
     enter(OtaState::done);
+}
+
+void OtaManager::dismiss_rollback() {
+    if (snap_.rolled_back.empty()) return;
+
+    marker_.clear();
+    snap_.rolled_back.clear();
+    notify(OtaChange::rollback);
 }
 
 void OtaManager::fail_install(const std::string& error) {

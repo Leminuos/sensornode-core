@@ -39,6 +39,7 @@ const char* to_string(OtaChange c) {
     case OtaChange::state:     return "state";
     case OtaChange::progress:  return "progress";
     case OtaChange::available: return "available";
+    case OtaChange::rollback:  return "rollback";
     }
     return "unknown";
 }
@@ -75,11 +76,13 @@ json ota_to_json(const Snapshot& s) {
     const bool has_percent = running || s.state == OtaState::done || s.state == OtaState::rebooting;
 
     return {
-        {"state",     to_string(s.state)},
-        {"percent",   has_percent ? json(s.percent) : json(nullptr)},
-        {"url",       s.url.empty() ? json(nullptr) : json(s.url)},
-        {"error",     s.error.empty() ? json(nullptr) : json(s.error)},
-        {"available", manifest_to_json(s.available)},
+        {"state",       to_string(s.state)},
+        {"percent",     has_percent ? json(s.percent) : json(nullptr)},
+        {"url",         s.url.empty() ? json(nullptr) : json(s.url)},
+        {"error",       s.error.empty() ? json(nullptr) : json(s.error)},
+        {"version",     s.version.empty() ? json(nullptr) : json(s.version)},
+        {"rolled_back", s.rolled_back.empty() ? json(nullptr) : json(s.rolled_back)},
+        {"available",   manifest_to_json(s.available)},
     };
 }
 
@@ -121,6 +124,8 @@ Command parse_command(const std::string& line) {
         c.type = CommandType::install;
     } else if (cmd == "reboot") {
         c.type = CommandType::reboot;
+    } else if (cmd == "dismiss_rollback") {
+        c.type = CommandType::dismiss_rollback;
     } else {
         return reject(std::move(c), Error::unknown_command);
     }

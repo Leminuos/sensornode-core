@@ -67,6 +67,7 @@ struct Config {
     std::string swupdate_tool  = "/usr/bin/09-swupdate-args";
     std::string progress_sock  = "/tmp/swupdateprog";
     std::string reboot_cmd     = "systemctl reboot";
+    std::string pending_file   = "/var/lib/sensornode-ota/pending-version";
     std::string mqtt_host;
     int         mqtt_port      = 1883;
     std::string mqtt_topic     = "ota/latest";
@@ -84,6 +85,8 @@ void print_usage()
         "  -t, --swupdate-tool PATH    update launcher, run as 'PATH <url>' (default: /usr/bin/09-swupdate-args)\n"
         "  -p, --progress-socket PATH  SWUpdate progress socket (default: /tmp/swupdateprog)\n"
         "  -r, --reboot-cmd CMD        reboot command, split on spaces (default: systemctl reboot)\n"
+        "  -d, --pending-file PATH     version under trial, used to detect rollback, empty to disable\n"
+        "                              (default: /var/lib/sensornode-ota/pending-version)\n"
         "  -w, --sw-versions PATH      firmware version file (default: /etc/sw-versions)\n"
         "  -e, --fw-env-config PATH    U-Boot env config (default: /etc/fw_env.config)\n"
         "  -k, --cmdline PATH          kernel command line (default: /proc/cmdline)\n"
@@ -99,7 +102,7 @@ void print_usage()
 
 bool parse_args(int argc, char* argv[], Config& cfg)
 {
-    static const char short_opts[] = ":fs:t:p:r:w:e:k:m:P:T:n:Fhv";
+    static const char short_opts[] = ":fs:t:p:r:d:w:e:k:m:P:T:n:Fhv";
 
     static const option long_opts[] = {
         {"fake-installer",  no_argument,       nullptr, 'f'},
@@ -107,6 +110,7 @@ bool parse_args(int argc, char* argv[], Config& cfg)
         {"swupdate-tool",   required_argument, nullptr, 't'},
         {"progress-socket", required_argument, nullptr, 'p'},
         {"reboot-cmd",      required_argument, nullptr, 'r'},
+        {"pending-file",    required_argument, nullptr, 'd'},
         {"sw-versions",     required_argument, nullptr, 'w'},
         {"fw-env-config",   required_argument, nullptr, 'e'},
         {"cmdline",         required_argument, nullptr, 'k'},
@@ -128,6 +132,7 @@ bool parse_args(int argc, char* argv[], Config& cfg)
         case 't': cfg.swupdate_tool = optarg; break;
         case 'p': cfg.progress_sock = optarg; break;
         case 'r': cfg.reboot_cmd = optarg; break;
+        case 'd': cfg.pending_file = optarg; break;
         case 'w': cfg.sys.sw_versions = optarg; break;
         case 'e': cfg.sys.fw_env_config = optarg; break;
         case 'k': cfg.sys.cmdline = optarg; break;
@@ -242,7 +247,7 @@ int main(int argc, char* argv[])
         }
 
         auto rebooter = std::make_unique<sensornode::ota::Rebooter>(loop, split_words(cfg.reboot_cmd));
-        sensornode::ota::OtaManager ota(std::move(installer), std::move(rebooter), sys, st);
+        sensornode::ota::OtaManager ota(std::move(installer), std::move(rebooter), sys, st, cfg.pending_file);
         ota.set_force_update(cfg.force_update);
         if (cfg.force_update) SN_LOG_WARN("ota", "force-update enabled: manifests are not compared with sw_version");
         SN_LOG_INFO("ota", "initial state=%s", sensornode::ota::to_string(ota.snapshot().state));
