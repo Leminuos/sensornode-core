@@ -1,0 +1,4 @@
+# Tham số dòng lệnh cho sensornode-powerd
+POWERD_ARGS=""
+
+#SENSORNODE_LOG_LEVEL=debug

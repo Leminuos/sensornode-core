@@ -7,6 +7,7 @@ Tài liệu mô tả cách client nói chuyện với các daemon của sensorno
 | telemetryd | `/run/sensornode/telemetry.sock` | `sensornode` | `ping`, `get_latest`, `set_interval` |
 | settingsd | `/run/sensornode/settings.sock` | `sensornode` | `ping`, `set`, `reset` |
 | otad | `/run/sensornode/ota.sock` | root | `ping`, `status`, `install`, `reboot` |
+| powerd | `/run/sensornode/power.sock` | root | `ping`, `reboot` |
 
 ```mermaid
 flowchart LR
@@ -14,11 +15,13 @@ flowchart LR
     T[telemetryd]
     S[settingsd]
     O[otad]
+    P[powerd]
     B[(MQTT broker)]
 
     UI <-->|telemetry.sock| T
     UI <-->|settings.sock| S
     UI <-->|ota.sock| O
+    UI <-->|power.sock| P
     T -->|đọc sampling_period_s lúc khởi động| S
     T -->|publish telemetry, status| B
     B -->|ota/latest| O
@@ -26,7 +29,7 @@ flowchart LR
 
 ## Một phiên kết nối
 
-Ba daemon dùng chung trình tự này:
+Các daemon dùng chung trình tự này:
 
 ```mermaid
 sequenceDiagram
@@ -593,6 +596,24 @@ Khởi động vào slot vừa cài, chỉ nhận ở `done`.
 | `trial boot` | `install` | Bản đang chạy chưa được commit |
 | `no update installed` | `reboot` | Chưa cài xong bản nào |
 | `already rebooting` | `reboot` | Lệnh reboot trước đang chạy |
+
+## powerd
+
+Thao tác nguồn của hệ thống, tách khỏi UI để UI không cần quyền root.
+
+### Lệnh `reboot`
+
+Chạy `--reboot-cmd` (mặc định `systemctl reboot`). Reply gửi khi lệnh chạy xong.
+
+```json
+{"cmd": "reboot", "id": 1}
+{"cmd": "reboot", "id": 1, "ok": true, "type": "reply"}
+```
+
+| `error` | Nguyên nhân |
+|---|---|
+| `reboot failed` | Không chạy được lệnh hoặc lệnh thoát khác 0 |
+| `already rebooting` | Lệnh reboot trước chưa xong |
 
 ## MQTT
 
