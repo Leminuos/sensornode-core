@@ -32,13 +32,14 @@ struct Spec {
 };
 
 const Spec kSchema[] = {
-    {"brightness",       72,                 {0, 100}},
-    {"auto_mode",        false,              {}},
-    {"auto_dim_min",     5,                  {0, 60}},
-    {"temperature_unit", "C",                {}, {"C", "F"}},
-    {"language",         "vi",               {}, {"vi", "en"}},
-    {"location",         "Hanoi",            {}},
-    {"timezone",         "Asia/Ho_Chi_Minh", {}},
+    {"brightness",        72,                 {0, 100}},
+    {"auto_mode",         false,              {}},
+    {"auto_dim_min",      5,                  {0, 60}},
+    {"sampling_period_s", 5,                  {1, 3600}},
+    {"temperature_unit",  "C",                {}, {"C", "F"}},
+    {"language",          "vi",               {}, {"vi", "en"}},
+    {"location",          "Hanoi",            {}},
+    {"timezone",          "Asia/Ho_Chi_Minh", {}},
 };
 
 const Spec* find_spec(const std::string& key) {

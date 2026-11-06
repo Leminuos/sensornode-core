@@ -258,6 +258,7 @@ sequenceDiagram
 | `brightness` | int | `72` | `0` đến `100` |
 | `auto_mode` | bool | `false` | `true`, `false` |
 | `auto_dim_min` | int | `5` | `0` đến `60` |
+| `sampling_period_s` | int | `5` | `1` đến `3600` |
 | `temperature_unit` | string | `"C"` | `"C"`, `"F"` |
 | `language` | string | `"vi"` | `"vi"`, `"en"` |
 | `location` | string | `"Hanoi"` | Id thành phố do UI định nghĩa |
