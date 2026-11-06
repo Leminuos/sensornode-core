@@ -4,6 +4,7 @@
 #include "common/signal_fd.h"
 #include "common/systemd.h"
 #include "common/timer.h"
+#include "common/unix_client.h"
 #include "common/unix_server.h"
 #include "common/mqtt_client.h"
 #include "telemetryd/forwarder.h"
@@ -14,6 +15,7 @@
 #include "git_version.h"
 
 #include <getopt.h>
+#include <nlohmann/json.hpp>
 #include <sys/epoll.h>
 #include <unistd.h>
 
@@ -26,7 +28,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 namespace {
@@ -42,8 +46,25 @@ struct Config {
     std::string mqtt_host;
     int         mqtt_port    = 1883;
     std::string node_id;
+    std::string settings_socket = "/run/sensornode/settings.sock";
     std::chrono::milliseconds interval{5000};
 };
+
+// Lấy sampling_period_s từ hello của settingsd.
+std::optional<std::chrono::milliseconds> parse_sampling_period(const std::string& line) {
+    const auto msg = nlohmann::json::parse(line, nullptr, false);
+    if (msg.is_discarded() || !msg.is_object() || msg.value("type", "") != "hello") return std::nullopt;
+
+    const auto settings = msg.find("settings");
+    if (settings == msg.end() || !settings->is_object()) return std::nullopt;
+
+    const auto value = settings->find("sampling_period_s");
+    if (value == settings->end() || !value->is_number_integer()) return std::nullopt;
+
+    const std::chrono::milliseconds ms{value->get<long long>() * 1000};
+    if (ms < sensornode::kMinInterval || ms > sensornode::kMaxInterval) return std::nullopt;
+    return ms;
+}
 
 // Đọc một số nguyên dương từ chuỗi.
 bool parse_positive(const char* s, long& out) {
@@ -70,6 +91,8 @@ void print_usage(void) {
         "  -m, --mqtt-host HOST      MQTT broker, IP preferred (default: MQTT disabled)\n"
         "  -p, --mqtt-port PORT      MQTT broker port (default: 1883)\n"
         "  -n, --node-id ID          node id in MQTT topics (default: network MAC)\n"
+        "  -S, --settings-socket PATH  read sampling_period_s from settingsd, empty to disable\n"
+        "                            (default: /run/sensornode/settings.sock)\n"
         "  -h, --help                show this help\n"
         "  -v, --version             show version\n"
     );
@@ -77,7 +100,7 @@ void print_usage(void) {
 
 bool parse_args(int argc, char* argv[], Config& cfg)
 {
-    static const char short_opts[] = ":fb:s:d:i:m:p:n:hv";
+    static const char short_opts[] = ":fb:s:d:i:m:p:n:S:hv";
 
     static const option long_opts[] = {
         {"fake-sensors", no_argument,       nullptr, 'f'},
@@ -88,6 +111,7 @@ bool parse_args(int argc, char* argv[], Config& cfg)
         {"mqtt-host",    required_argument, nullptr, 'm'},
         {"mqtt-port",    required_argument, nullptr, 'p'},
         {"node-id",      required_argument, nullptr, 'n'},
+        {"settings-socket", required_argument, nullptr, 'S'},
         {"help",         no_argument,       nullptr, 'h'},
         {"version",      no_argument,       nullptr, 'v'},
         {nullptr,        0,                 nullptr,  0 },
@@ -117,6 +141,7 @@ bool parse_args(int argc, char* argv[], Config& cfg)
             cfg.mqtt_port = static_cast<int>(v);
             break;
         case 'n': cfg.node_id = optarg; break;
+        case 'S': cfg.settings_socket = optarg; break;
         case 'h': show_help = true; break;
         case 'v': show_version = true; break;
         case ':':
@@ -217,6 +242,9 @@ int main(int argc, char *argv[]) {
 
         const std::string mac = sensornode::primary_mac();
 
+        const char* mqtt_state = cfg.mqtt_host.empty() ? "disabled" : "connecting";
+        std::function<void(std::chrono::milliseconds)> apply_interval;
+
         sensornode::UnixServer::Options sopts;
         sopts.path = cfg.socket_path;
         sensornode::UnixServer server(loop, sopts);
@@ -225,7 +253,7 @@ int main(int argc, char *argv[]) {
         server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& p) {
             SN_LOG_INFO("ipc", "client connected cid=%" PRIu64 " pid=%d uid=%d gid=%d", id,
                         static_cast<int>(p.pid), static_cast<int>(p.uid), static_cast<int>(p.gid));
-            server.send(id, sensornode::make_hello(cfg.interval, cfg.node_id, mac));
+            server.send(id, sensornode::make_hello(cfg.interval, cfg.node_id, mac, mqtt_state));
             return true;
         });
 
@@ -236,10 +264,9 @@ int main(int argc, char *argv[]) {
         server.on_line([&](sensornode::UnixServer::ClientId id, const std::string& line) {
             SN_LOG_DEBUG("ipc", "line received cid=%" PRIu64 " line=%s", id,
                          sensornode::log::quote(line).c_str());
-            server.send(id, sensornode::handle_command(line, have_latest ? &latest : nullptr));
+            server.send(id, sensornode::handle_command(line, have_latest ? &latest : nullptr, apply_interval));
         });
 
-        const char* mqtt_state = cfg.mqtt_host.empty() ? "disabled" : "connecting";
         // ota-confirm-boot đọc sensors= và db= để quyết định commit slot.
         const char* sensors_state = "unknown";
         const char* db_state      = "unknown";
@@ -272,12 +299,14 @@ int main(int argc, char *argv[]) {
                 forwarder->on_connect();
                 mqtt_state = "connected";
                 update_status();
+                server.broadcast(sensornode::make_mqtt_event(mqtt_state));
             });
             mqtt->on_disconnect([&](const char* reason, std::chrono::seconds retry_in) {
                 SN_LOG_WARN("mqtt", "disconnected: %s retry_in=%llds", reason,
                             static_cast<long long>(retry_in.count()));
                 mqtt_state = "disconnected";
                 update_status();
+                server.broadcast(sensornode::make_mqtt_event(mqtt_state));
             });
 
             SN_LOG_INFO("mqtt", "broker host=%s port=%d client_id=%s topic=%s/#",
@@ -361,10 +390,34 @@ int main(int argc, char *argv[]) {
         run_maintenance();
         maintenance.start_periodic(sensornode::kMaintenanceInterval);
 
-        const auto max_sample_gap = 3 * cfg.interval + sensornode::kMeasureTime;
+        auto max_sample_gap = 3 * cfg.interval + sensornode::kMeasureTime;
         sensornode::Watchdog watchdog(loop, [&]() {
             return sensornode::monotonic_now() - last_sample_at < max_sample_gap;
         });
+
+        apply_interval = [&](std::chrono::milliseconds interval) {
+            if (interval == cfg.interval) return;
+            SN_LOG_NOTICE("main", "interval changed from=%lldms to=%lldms",
+                          static_cast<long long>(cfg.interval.count()), static_cast<long long>(interval.count()));
+            cfg.interval = interval;
+            max_sample_gap = 3 * cfg.interval + sensornode::kMeasureTime;
+            tick.start_periodic(cfg.interval);
+            update_status();
+            server.broadcast(sensornode::make_interval_event(cfg.interval));
+        };
+
+        // Chu kỳ người dùng chọn nằm ở settingsd, chỉ cần đọc một lần lúc khởi động.
+        std::unique_ptr<sensornode::UnixClient> settings;
+        if (!cfg.settings_socket.empty()) {
+            settings = std::make_unique<sensornode::UnixClient>(loop, cfg.settings_socket);
+            settings->on_line([&](const std::string& line) {
+                const auto interval = parse_sampling_period(line);
+                if (!interval) return;
+                settings->stop();
+                apply_interval(*interval);
+            });
+            settings->start();
+        }
 
         // Báo READY sau khi socket đã listen để client order After= connect được ngay.
         SN_LOG_NOTICE("main", "ready");

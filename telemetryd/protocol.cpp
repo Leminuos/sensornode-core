@@ -45,7 +45,7 @@ json error_reply(json reply, const char* msg) {
 } // namespace
 
 std::string make_hello(std::chrono::milliseconds interval, const std::string& node,
-                       const std::string& mac) {
+                       const std::string& mac, const char* mqtt) {
     return to_line({
         {"type",        "hello"},
         {"daemon",      "telemetryd"},
@@ -53,7 +53,16 @@ std::string make_hello(std::chrono::milliseconds interval, const std::string& no
         {"interval_ms", interval.count()},
         {"node",        node},
         {"mac",         mac.empty() ? json(nullptr) : json(mac)},
+        {"mqtt",        mqtt},
     });
+}
+
+std::string make_mqtt_event(const char* state) {
+    return to_line({{"type", "mqtt"}, {"state", state}});
+}
+
+std::string make_interval_event(std::chrono::milliseconds interval) {
+    return to_line({{"type", "interval"}, {"interval_ms", interval.count()}});
 }
 
 std::string make_sample_event(const Sample& s) {
@@ -66,7 +75,7 @@ std::string make_sample_payload(const Sample& s) {
     return to_line(sample_to_json(s));
 }
 
-std::string handle_command(const std::string& line, const Sample* latest) {
+std::string handle_command(const std::string& line, const Sample* latest, const IntervalSetter& set_interval) {
     json reply = {{"type", "reply"}};
 
     const json req = json::parse(line, nullptr, false);
@@ -91,6 +100,17 @@ std::string handle_command(const std::string& line, const Sample* latest) {
         if (!latest) return to_line(error_reply(std::move(reply), "no sample yet"));
         reply["ok"]     = true;
         reply["sample"] = sample_to_json(*latest);
+    } else if (cmd == "set_interval") {
+        const auto value = req.find("interval_ms");
+        if (value == req.end() || !value->is_number_integer()) {
+            return to_line(error_reply(std::move(reply), "invalid interval"));
+        }
+        const auto ms = value->get<long long>();
+        if (ms < kMinInterval.count() || ms > kMaxInterval.count()) {
+            return to_line(error_reply(std::move(reply), "invalid interval"));
+        }
+        set_interval(std::chrono::milliseconds{ms});
+        reply["ok"] = true;
     } else {
         return to_line(error_reply(std::move(reply), "unknown command"));
     }

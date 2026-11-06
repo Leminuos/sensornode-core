@@ -1,5 +1,7 @@
 [Unit]
 Description=SensorNode telemetry daemon
+# Chỉ để đọc sampling_period_s ngay lúc khởi động, settingsd không chạy thì dùng --interval-ms.
+After=sensornode-settingsd.service
 # Cấu hình sai thì dừng hẳn thay vì restart vô hạn.
 StartLimitIntervalSec=60
 StartLimitBurst=5

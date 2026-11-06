@@ -4,7 +4,7 @@ Tài liệu mô tả cách client nói chuyện với các daemon của sensorno
 
 | Daemon | Socket | Quyền | Lệnh |
 |---|---|---|---|
-| telemetryd | `/run/sensornode/telemetry.sock` | `sensornode` | `ping`, `get_latest` |
+| telemetryd | `/run/sensornode/telemetry.sock` | `sensornode` | `ping`, `get_latest`, `set_interval` |
 | settingsd | `/run/sensornode/settings.sock` | `sensornode` | `ping`, `set`, `reset` |
 | otad | `/run/sensornode/ota.sock` | root | `ping`, `status`, `install`, `reboot` |
 
@@ -19,6 +19,7 @@ flowchart LR
     UI <-->|telemetry.sock| T
     UI <-->|settings.sock| S
     UI <-->|ota.sock| O
+    T -->|đọc sampling_period_s lúc khởi động| S
     T -->|publish telemetry, status| B
     B -->|ota/latest| O
 ```
@@ -129,7 +130,7 @@ sequenceDiagram
     participant T as telemetryd
 
     C->>T: kết nối
-    T-->>C: hello (interval_ms, node, mac)
+    T-->>C: hello (interval_ms, node, mac, mqtt)
 
     loop mỗi interval_ms
         T-->>C: sample
@@ -146,6 +147,7 @@ sequenceDiagram
     "daemon": "telemetryd",
     "interval_ms": 5000,
     "mac": "64:cf:d9:d7:21:24",
+    "mqtt": "connected",
     "node": "64cfd9d72124",
     "type": "hello",
     "version": "0.1.0"
@@ -157,6 +159,18 @@ sequenceDiagram
 | `interval_ms` | Chu kỳ đo |
 | `node` | Device id, dùng trong topic MQTT |
 | `mac` | MAC dùng để sinh `node`, `null` nếu không đọc được |
+| `mqtt` | `disabled`, `connecting`, `connected`, `disconnected` |
+
+Lúc khởi động, telemetryd chạy theo `--interval-ms` rồi đổi sang `sampling_period_s` khi đọc được từ settingsd (`--settings-socket`, chuỗi rỗng để tắt).
+
+### Daemon tự gửi: event `mqtt` và `interval`
+
+```json
+{"state": "disconnected", "type": "mqtt"}
+{"interval_ms": 10000, "type": "interval"}
+```
+
+`mqtt` gửi khi kết nối broker đổi trạng thái, `interval` gửi khi chu kỳ đo đổi.
 
 ### Daemon tự gửi: event `sample`
 
@@ -235,6 +249,22 @@ Lấy lần đo gần nhất.
 | `error` | Nguyên nhân |
 |---|---|
 | `no sample yet` | Chưa đo lần nào |
+
+### Lệnh `set_interval`
+
+Đổi chu kỳ đo, không lưu lại. Muốn giữ qua reboot thì client lưu `sampling_period_s` vào settingsd.
+
+```json
+{
+    "cmd": "set_interval",
+    "id": 2,
+    "interval_ms": 10000
+}
+```
+
+| `error` | Nguyên nhân |
+|---|---|
+| `invalid interval` | Thiếu `interval_ms`, không phải số nguyên hoặc ngoài `1000` đến `3600000` |
 
 ## settingsd
 
