@@ -20,6 +20,7 @@ using namespace std::chrono_literals;
 
 constexpr auto        kRetryDelay = 2s;
 constexpr std::size_t kMaxLine    = 64 * 1024;
+constexpr std::size_t kMaxOut     = 64 * 1024;
 
 } // namespace
 
@@ -40,6 +41,18 @@ void UnixClient::stop() {
     retry_timer_.stop();
     drop();
     in_.clear();
+}
+
+bool UnixClient::send(std::string_view line) {
+    if (fd_ < 0 || out_.size() + line.size() + 1 > kMaxOut) return false;
+    out_.append(line);
+    out_.push_back('\n');
+    if (!flush_out()) {
+        lost();
+        return false;
+    }
+    update_events();
+    return true;
 }
 
 void UnixClient::try_connect() {
@@ -66,25 +79,65 @@ void UnixClient::try_connect() {
 
     warned_ = false;
     in_.clear();
-    loop_.add(fd_, EPOLLIN, [this](std::uint32_t) { on_readable(); });
+    out_.clear();
+    events_ = EPOLLIN;
+    loop_.add(fd_, events_, [this](std::uint32_t revents) { on_ready(revents); });
     SN_LOG_INFO("ipc", "connected path=%s", path_.c_str());
+    if (on_connect_) on_connect_();
+}
+
+void UnixClient::on_ready(std::uint32_t revents) {
+    if (revents & EPOLLOUT) {
+        if (!flush_out()) {
+            lost();
+            return;
+        }
+        update_events();
+    }
+    if (revents & (EPOLLIN | EPOLLHUP | EPOLLERR)) on_readable();
+}
+
+bool UnixClient::flush_out() {
+    while (!out_.empty()) {
+        const ssize_t n = ::send(fd_, out_.data(), out_.size(), MSG_NOSIGNAL);
+        if (n < 0) {
+            if (errno == EINTR) continue;
+            return errno == EAGAIN || errno == EWOULDBLOCK;
+        }
+        out_.erase(0, static_cast<std::size_t>(n));
+    }
+    return true;
+}
+
+void UnixClient::update_events() {
+    if (fd_ < 0) return;
+    const std::uint32_t want = out_.empty() ? EPOLLIN : (EPOLLIN | EPOLLOUT);
+    if (want == events_) return;
+    loop_.modify(fd_, want);
+    events_ = want;
+}
+
+void UnixClient::lost() {
+    SN_LOG_INFO("ipc", "disconnected path=%s", path_.c_str());
+    drop();
+    retry_timer_.start_oneshot(kRetryDelay);
+    if (on_disconnect_) on_disconnect_();
 }
 
 void UnixClient::on_readable() {
+    if (fd_ < 0) return;
     char buf[4096];
     const ssize_t n = ::read(fd_, buf, sizeof(buf));
     if (n < 0 && (errno == EAGAIN || errno == EINTR)) return;
     if (n <= 0) {
-        SN_LOG_INFO("ipc", "disconnected path=%s", path_.c_str());
-        drop();
-        retry_timer_.start_oneshot(kRetryDelay);
+        lost();
         return;
     }
 
     in_.append(buf, static_cast<std::size_t>(n));
 
     std::size_t nl;
-    while ((nl = in_.find('\n')) != std::string::npos) {
+    while (fd_ >= 0 && (nl = in_.find('\n')) != std::string::npos) {
         const std::string line = in_.substr(0, nl);
         in_.erase(0, nl + 1);
         if (on_line_) on_line_(line);
@@ -101,6 +154,7 @@ void UnixClient::drop() {
     loop_.remove(fd_);
     ::close(fd_);
     fd_ = -1;
+    out_.clear();
 }
 
 } // namespace sensornode
