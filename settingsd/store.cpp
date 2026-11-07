@@ -29,6 +29,7 @@ struct Spec {
     json                fallback;
     std::pair<int, int> range;
     json                choices = json::array();
+    bool                keep_on_reset = false;  // thiết bị không màn hình mất liên lạc nếu reset key này
 };
 
 const Spec kSchema[] = {
@@ -40,6 +41,9 @@ const Spec kSchema[] = {
     {"language",          "vi",               {}, {"vi", "en"}},
     {"location",          "Hanoi",            {}},
     {"timezone",          "Asia/Ho_Chi_Minh", {}},
+    // Rỗng nghĩa là dùng broker trong tham số dòng lệnh của daemon.
+    {"mqtt_host",         "",                 {}, json::array(), true},
+    {"mqtt_port",         1883,               {1, 65535}, json::array(), true},
 };
 
 const Spec* find_spec(const std::string& key) {
@@ -127,8 +131,13 @@ const char* Store::set(const std::string& key, const json& value) {
 
 bool Store::reset() {
     save_timer_.stop();
+    json kept = json::object();
+    for (const Spec& s : kSchema) {
+        if (s.keep_on_reset) kept[s.key] = values_[s.key];
+    }
     root_ = json::object();
     load_defaults();
+    values_.update(kept);
     dirty_ = !save();
     return !dirty_;
 }
