@@ -90,6 +90,23 @@ void MqttClient::stop() {
     connected_ = false;
 }
 
+void MqttClient::set_broker(const std::string& host, int port) {
+    if (host == opts_.host && port == opts_.port) return;
+    opts_.host = host;
+    opts_.port = port;
+    host_set_  = false;
+    backoff_   = opts_.min_backoff;
+    if (!started_ || stopping_) return;
+
+    const bool was_connected = connected_;
+    reconnect_timer_.stop();
+    detach_socket();
+    connected_ = false;
+    if (was_connected && on_disconnect_) on_disconnect_("broker changed", std::chrono::seconds(0));
+    // connect_async đóng socket cũ của thư viện trước khi mở kết nối mới.
+    try_connect();
+}
+
 // Gửi một message
 bool MqttClient::publish(const std::string& topic, std::string_view payload, int qos, bool retain, int* mid) {
     if (!connected_) return false;
@@ -104,6 +121,17 @@ bool MqttClient::publish(const std::string& topic, std::string_view payload, int
 
 void MqttClient::subscribe(std::string topic, int qos) {
     subscriptions_.emplace_back(std::move(topic), qos);
+}
+
+bool MqttClient::resubscribe(const std::string& topic, int qos) {
+    if (!connected_) return false;
+    const int rc = mosquitto_subscribe(mosq_, nullptr, topic.c_str(), qos);
+    if (rc != MOSQ_ERR_SUCCESS) {
+        SN_LOG_ERR("mqtt", "subscribe failed: %s topic=%s", mosquitto_strerror(rc), topic.c_str());
+        return false;
+    }
+    update_events();
+    return true;
 }
 
 // Mở kết nối TCP non-blocking, CONNECT được gửi khi socket ghi được.

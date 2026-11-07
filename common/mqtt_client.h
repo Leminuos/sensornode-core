@@ -57,7 +57,15 @@ public:
     // Gọi trước start(), được subscribe lại sau mỗi lần kết nối vì session không được giữ.
     void subscribe(std::string topic, int qos);
 
+    // Gửi lại SUBSCRIBE khi đang kết nối, broker sẽ gửi lại retained message của topic.
+    bool resubscribe(const std::string& topic, int qos);
+
+    // Đổi broker khi đang chạy: bỏ kết nối cũ, broker cũ tự publish Last Will.
+    void set_broker(const std::string& host, int port);
+
     bool connected() const noexcept { return connected_; }
+    const std::string& host() const noexcept { return opts_.host; }
+    int port() const noexcept { return opts_.port; }
 
 private:
     static void handle_connect(mosquitto*, void* self, int rc);
