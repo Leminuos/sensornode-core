@@ -208,7 +208,7 @@ void Wifi::read_scan_results() {
     });
 }
 
-void Wifi::connect(const std::string& ssid, const std::string& psk, Done cb) {
+void Wifi::connect(const std::string& ssid, const std::string& psk, bool hidden, Done cb) {
     if (ssid.empty() || ssid.size() > 32 || (!psk.empty() && !valid_psk(psk))) return cb("invalid_value", nullptr);
     if (busy_) return cb("busy", nullptr);
     if (!wpa_.up()) return cb("unavailable", nullptr);
@@ -217,7 +217,7 @@ void Wifi::connect(const std::string& ssid, const std::string& psk, Done cb) {
     SN_LOG_NOTICE("wpa", "connect requested ssid=%s", log::quote(ssid).c_str());
 
     // Dùng lại network trùng SSID trong cấu hình, không có thì thêm mới.
-    wpa_.request("LIST_NETWORKS", [this, ssid, psk](bool ok, const std::string& text) {
+    wpa_.request("LIST_NETWORKS", [this, ssid, psk, hidden](bool ok, const std::string& text) {
         if (!ok) return finish("unavailable", nullptr);
         int existing = -1;
         const auto lines = split(text, '\n');
@@ -225,9 +225,9 @@ void Wifi::connect(const std::string& ssid, const std::string& psk, Done cb) {
             const auto f = split(lines[i], '\t');
             if (f.size() >= 2 && decode_ssid(f[1]) == ssid) existing = std::atoi(f[0].c_str());
         }
-        const auto configure = [this, ssid, psk](int id, bool added) {
+        const auto configure = [this, ssid, psk, hidden](int id, bool added) {
             const std::string net = "SET_NETWORK " + std::to_string(id) + " ";
-            std::vector<std::string> cmds = {net + "ssid " + hex(ssid)};
+            std::vector<std::string> cmds = {net + "ssid " + hex(ssid), net + "scan_ssid " + (hidden ? "1" : "0")};
             if (psk.empty()) {
                 cmds.push_back(net + "key_mgmt NONE");
             } else {

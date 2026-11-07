@@ -431,10 +431,11 @@ void Api::routes() {
         if (!network_["wifi"].is_object()) return r.error(404, "not_found");
         const json body = json::parse(q.body, nullptr, false);
         if (!body.is_object() || !body.contains("ssid") || !body["ssid"].is_string() ||
-            (body.contains("psk") && !body["psk"].is_string())) {
+            (body.contains("psk") && !body["psk"].is_string()) ||
+            (body.contains("hidden") && !body["hidden"].is_boolean())) {
             return r.error(400, "bad_request");
         }
-        d_.wifi.connect(body["ssid"].get<std::string>(), body.value("psk", ""),
+        d_.wifi.connect(body["ssid"].get<std::string>(), body.value("psk", ""), body.value("hidden", false),
                         [this, r](const std::string& err, const json& res) mutable { wifi_reply(r, err, res); });
     });
     http_.route("POST", "/api/wifi/forget", [this](const Request&, Reply r) {

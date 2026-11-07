@@ -27,7 +27,8 @@ public:
     void status(Status cb);
 
     void scan(Done cb);                                                // result: {"networks": [...]}
-    void connect(const std::string& ssid, const std::string& psk, Done cb);
+    // hidden: SSID do người dùng tự nhập, dò cả access point ẩn SSID.
+    void connect(const std::string& ssid, const std::string& psk, bool hidden, Done cb);
     void forget(Done cb);
 
 private:
