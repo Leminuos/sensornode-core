@@ -85,6 +85,8 @@ constexpr const char* kLoadCursorSql = "SELECT acked_ts FROM forward_state WHERE
 
 constexpr const char* kSaveCursorSql = "UPDATE forward_state SET acked_ts = ?1 WHERE id = 1";
 
+constexpr const char* kCountAfterSql = "SELECT COUNT(*) FROM samples WHERE ts > ?1";
+
 std::int64_t to_ms(std::chrono::hours h) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(h).count();
 }
@@ -112,6 +114,7 @@ Storage::Storage(const std::string& path) {
     pending_      = prepare(kPendingSql);
     load_cursor_  = prepare(kLoadCursorSql);
     save_cursor_  = prepare(kSaveCursorSql);
+    count_after_  = prepare(kCountAfterSql);
 }
 
 Storage::~Storage() = default;
@@ -212,6 +215,16 @@ std::int64_t Storage::forward_cursor() {
 bool Storage::save_forward_cursor(std::int64_t ts_ms) {
     sqlite3_bind_int64(save_cursor_.get(), 1, ts_ms);
     return step_done(save_cursor_.get());
+}
+
+std::int64_t Storage::count_after(std::int64_t ts_ms) {
+    sqlite3_stmt* st = count_after_.get();
+    sqlite3_bind_int64(st, 1, ts_ms);
+    std::int64_t n = -1;
+    if (sqlite3_step(st) == SQLITE_ROW) n = sqlite3_column_int64(st, 0);
+    else last_error_ = sqlite3_errmsg(db_.get());
+    sqlite3_reset(st);
+    return n;
 }
 
 const char* Storage::errmsg() const {

@@ -40,6 +40,9 @@ public:
     std::int64_t forward_cursor();
     bool save_forward_cursor(std::int64_t ts_ms);
 
+    // Số mẫu có ts lớn hơn ts_ms, -1 nếu truy vấn lỗi.
+    std::int64_t count_after(std::int64_t ts_ms);
+
     const char* errmsg() const;
 
 private:
@@ -56,6 +59,7 @@ private:
     Stmt pending_;
     Stmt load_cursor_;
     Stmt save_cursor_;
+    Stmt count_after_;
     std::string last_error_;
 
     void open(const std::string& path);

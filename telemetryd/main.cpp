@@ -35,6 +35,8 @@
 
 namespace {
 
+constexpr std::chrono::seconds kMqttTestTimeout{5};
+
 bool show_help  = false;
 bool show_version  = false;
 
@@ -50,16 +52,10 @@ struct Config {
     std::chrono::milliseconds interval{5000};
 };
 
-// Lấy sampling_period_s từ hello của settingsd.
-std::optional<std::chrono::milliseconds> parse_sampling_period(const std::string& line) {
-    const auto msg = nlohmann::json::parse(line, nullptr, false);
-    if (msg.is_discarded() || !msg.is_object() || msg.value("type", "") != "hello") return std::nullopt;
-
-    const auto settings = msg.find("settings");
-    if (settings == msg.end() || !settings->is_object()) return std::nullopt;
-
-    const auto value = settings->find("sampling_period_s");
-    if (value == settings->end() || !value->is_number_integer()) return std::nullopt;
+// Lấy sampling_period_s từ object settings của settingsd.
+std::optional<std::chrono::milliseconds> sampling_period_of(const nlohmann::json& settings) {
+    const auto value = settings.find("sampling_period_s");
+    if (value == settings.end() || !value->is_number_integer()) return std::nullopt;
 
     const std::chrono::milliseconds ms{value->get<long long>() * 1000};
     if (ms < sensornode::kMinInterval || ms > sensornode::kMaxInterval) return std::nullopt;
@@ -244,6 +240,8 @@ int main(int argc, char *argv[]) {
 
         const char* mqtt_state = cfg.mqtt_host.empty() ? "disabled" : "connecting";
         std::function<void(std::chrono::milliseconds)> apply_interval;
+        std::function<sensornode::MqttStatus()> mqtt_status;
+        std::function<void(sensornode::UnixServer::ClientId, sensornode::MqttTestRequest)> start_mqtt_test;
 
         sensornode::UnixServer::Options sopts;
         sopts.path = cfg.socket_path;
@@ -253,7 +251,7 @@ int main(int argc, char *argv[]) {
         server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& p) {
             SN_LOG_INFO("ipc", "client connected cid=%" PRIu64 " pid=%d uid=%d gid=%d", id,
                         static_cast<int>(p.pid), static_cast<int>(p.uid), static_cast<int>(p.gid));
-            server.send(id, sensornode::make_hello(cfg.interval, cfg.node_id, mac, mqtt_state));
+            server.send(id, sensornode::make_hello(cfg.interval, cfg.node_id, mac, mqtt_status()));
             return true;
         });
 
@@ -264,7 +262,11 @@ int main(int argc, char *argv[]) {
         server.on_line([&](sensornode::UnixServer::ClientId id, const std::string& line) {
             SN_LOG_DEBUG("ipc", "line received cid=%" PRIu64 " line=%s", id,
                          sensornode::log::quote(line).c_str());
-            server.send(id, sensornode::handle_command(line, have_latest ? &latest : nullptr, apply_interval));
+            std::optional<sensornode::MqttTestRequest> test;
+            const std::string reply = sensornode::handle_command(line, have_latest ? &latest : nullptr,
+                                                                 apply_interval, test);
+            if (test) start_mqtt_test(id, std::move(*test));
+            else server.send(id, reply);
         });
 
         // ota-confirm-boot đọc sensors= và db= để quyết định commit slot.
@@ -283,38 +285,114 @@ int main(int argc, char *argv[]) {
         const std::string status_topic    = topic_base + "/status";
         const std::string telemetry_topic = topic_base + "/telemetry";
 
-        if (!cfg.mqtt_host.empty()) {
+        mqtt_status = [&]() {
+            sensornode::MqttStatus st;
+            st.state = mqtt_state;
+            if (!forwarder) return st;
+            st.host            = mqtt->host();
+            st.port            = mqtt->port();
+            st.queued          = storage.count_after(forwarder->acked_ts());
+            st.last_publish_ms = forwarder->last_ack_ms();
+            return st;
+        };
+
+        // Lúc gửi bù, PUBACK về liên tục nên gộp event mqtt lại, mỗi giây tối đa một lần.
+        bool mqtt_report_pending = false;
+        sensornode::Timer mqtt_report(loop, [&](std::uint64_t) {
+            mqtt_report_pending = false;
+            server.broadcast(sensornode::make_mqtt_event(mqtt_status()));
+        });
+        const auto report_mqtt_later = [&]() {
+            if (mqtt_report_pending) return;
+            mqtt_report_pending = true;
+            mqtt_report.start_oneshot(std::chrono::seconds(1));
+        };
+
+        // Broker lấy từ --mqtt-host, settingsd ghi đè khi người dùng đã đặt mqtt_host.
+        const auto use_broker = [&](const std::string& host, int port) {
+            if (host.empty()) return;
+            if (mqtt) {
+                if (host == mqtt->host() && port == mqtt->port()) return;
+                SN_LOG_NOTICE("mqtt", "broker changed host=%s port=%d", host.c_str(), port);
+                mqtt->set_broker(host, port);
+                mqtt_state = "connecting";
+                update_status();
+                server.broadcast(sensornode::make_mqtt_event(mqtt_status()));
+                return;
+            }
+
             sensornode::MqttClient::Options mopts;
-            mopts.host         = cfg.mqtt_host;
-            mopts.port         = cfg.mqtt_port;
+            mopts.host         = host;
+            mopts.port         = port;
             mopts.client_id    = "telemetryd-" + cfg.node_id;
             mopts.will_topic   = status_topic;
             mopts.will_payload = "offline";
             mqtt = std::make_unique<sensornode::MqttClient>(loop, mopts);
             forwarder = std::make_unique<sensornode::Forwarder>(loop, storage, *mqtt, telemetry_topic);
+            forwarder->on_progress(report_mqtt_later);
 
             mqtt->on_connect([&]() {
-                SN_LOG_INFO("mqtt", "connected host=%s port=%d", cfg.mqtt_host.c_str(), cfg.mqtt_port);
+                SN_LOG_INFO("mqtt", "connected host=%s port=%d", mqtt->host().c_str(), mqtt->port());
                 mqtt->publish(status_topic, "online", 1, true);
                 forwarder->on_connect();
                 mqtt_state = "connected";
                 update_status();
-                server.broadcast(sensornode::make_mqtt_event(mqtt_state));
+                server.broadcast(sensornode::make_mqtt_event(mqtt_status()));
             });
             mqtt->on_disconnect([&](const char* reason, std::chrono::seconds retry_in) {
                 SN_LOG_WARN("mqtt", "disconnected: %s retry_in=%llds", reason,
                             static_cast<long long>(retry_in.count()));
                 mqtt_state = "disconnected";
                 update_status();
-                server.broadcast(sensornode::make_mqtt_event(mqtt_state));
+                server.broadcast(sensornode::make_mqtt_event(mqtt_status()));
             });
 
             SN_LOG_INFO("mqtt", "broker host=%s port=%d client_id=%s topic=%s/#",
-                        cfg.mqtt_host.c_str(), cfg.mqtt_port, mopts.client_id.c_str(), topic_base.c_str());
+                        host.c_str(), port, mopts.client_id.c_str(), topic_base.c_str());
             mqtt->start();
-        } else {
-            SN_LOG_INFO("mqtt", "disabled reason=\"no --mqtt-host\"");
-        }
+            mqtt_state = "connecting";
+        };
+        use_broker(cfg.mqtt_host, cfg.mqtt_port);
+        if (!mqtt) SN_LOG_INFO("mqtt", "disabled reason=\"no --mqtt-host\"");
+
+        // mqtt_test: một client tạm, trả lời ở lần kết nối hoặc lỗi đầu tiên, hết giờ thì báo timeout.
+        std::unique_ptr<sensornode::MqttClient> probe;
+        sensornode::UnixServer::ClientId probe_client = 0;
+        nlohmann::json probe_reply;
+        bool probe_active = false;
+        sensornode::Timer probe_cleanup(loop, [&](std::uint64_t) { probe.reset(); });
+        const auto finish_probe = [&](const char* error) {
+            if (!probe_active) return;
+            probe_active = false;
+            SN_LOG_INFO("mqtt", "test finished: %s", error ? error : "ok");
+            server.send(probe_client, sensornode::make_mqtt_test_reply(std::move(probe_reply), error));
+            // Không huỷ client ngay trong callback của chính nó.
+            probe_cleanup.start_oneshot(std::chrono::nanoseconds(1));
+        };
+        sensornode::Timer probe_timeout(loop, [&](std::uint64_t) { finish_probe("timeout"); });
+        start_mqtt_test = [&](sensornode::UnixServer::ClientId id, sensornode::MqttTestRequest req) {
+            if (probe_active || probe) {
+                server.send(id, sensornode::make_mqtt_test_reply(std::move(req.reply), "busy"));
+                return;
+            }
+            SN_LOG_INFO("mqtt", "test requested host=%s port=%d", req.host.c_str(), req.port);
+            probe_active = true;
+            probe_client = id;
+            probe_reply  = std::move(req.reply);
+            sensornode::MqttClient::Options popts;
+            popts.host      = req.host;
+            popts.port      = req.port;
+            popts.client_id = "telemetryd-" + cfg.node_id + "-test";
+            try {
+                probe = std::make_unique<sensornode::MqttClient>(loop, popts);
+                probe->on_connect([&]() { finish_probe(nullptr); });
+                probe->on_disconnect([&](const char* reason, std::chrono::seconds) { finish_probe(reason); });
+                probe_timeout.start_oneshot(kMqttTestTimeout);
+                probe->start();
+            } catch (const std::exception& e) {
+                finish_probe(e.what());
+            }
+        };
 
         bool measuring = false;
         auto last_sample_at = sensornode::monotonic_now();
@@ -406,15 +484,25 @@ int main(int argc, char *argv[]) {
             server.broadcast(sensornode::make_interval_event(cfg.interval));
         };
 
-        // Chu kỳ người dùng chọn nằm ở settingsd, chỉ cần đọc một lần lúc khởi động.
+        // Chu kỳ chỉ đọc lúc nhận hello, client đổi chu kỳ bằng set_interval. Broker thì theo dõi
+        // suốt vì người dùng đổi được từ web.
         std::unique_ptr<sensornode::UnixClient> settings;
         if (!cfg.settings_socket.empty()) {
             settings = std::make_unique<sensornode::UnixClient>(loop, cfg.settings_socket);
             settings->on_line([&](const std::string& line) {
-                const auto interval = parse_sampling_period(line);
-                if (!interval) return;
-                settings->stop();
-                apply_interval(*interval);
+                const auto msg = nlohmann::json::parse(line, nullptr, false);
+                if (msg.is_discarded() || !msg.is_object()) return;
+                const std::string type = msg.value("type", "");
+                if (type != "hello" && type != "changed") return;
+                const nlohmann::json st = msg.value("settings", nlohmann::json::object());
+                if (!st.is_object()) return;
+
+                if (type == "hello") {
+                    if (const auto interval = sampling_period_of(st)) apply_interval(*interval);
+                }
+                const std::string host = st.value("mqtt_host", "");
+                if (host.empty()) use_broker(cfg.mqtt_host, cfg.mqtt_port);
+                else use_broker(host, st.value("mqtt_port", 1883));
             });
             settings->start();
         }

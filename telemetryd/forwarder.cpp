@@ -45,6 +45,7 @@ void Forwarder::on_sample(std::int64_t ts_ms) {
 
     latest_ts_ = ts_ms;
     pump();
+    if (on_progress_) on_progress_();
 }
 
 void Forwarder::on_connect() {
@@ -80,13 +81,17 @@ void Forwarder::on_ack(int mid) {
     if (it == inflight_.end()) return;
     it->acked = true;
 
+    bool advanced = false;
     while (!inflight_.empty() && inflight_.front().acked) {
         acked_ts_ = inflight_.front().ts_ms;
         dirty_    = true;
+        advanced  = true;
         inflight_.pop_front();
     }
-    
+    if (advanced) last_ack_ms_ = wall_now_ms();
+
     pump();
+    if (advanced && on_progress_) on_progress_();
 }
 
 } // namespace sensornode

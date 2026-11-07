@@ -36,6 +36,11 @@ std::string to_line(const json& j) {
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
+json broker_json(const MqttStatus& m) {
+    if (m.host.empty()) return nullptr;
+    return {{"host", m.host}, {"port", m.port}};
+}
+
 json error_reply(json reply, const char* msg) {
     reply["ok"]    = false;
     reply["error"] = msg;
@@ -45,20 +50,35 @@ json error_reply(json reply, const char* msg) {
 } // namespace
 
 std::string make_hello(std::chrono::milliseconds interval, const std::string& node,
-                       const std::string& mac, const char* mqtt) {
+                       const std::string& mac, const MqttStatus& mqtt) {
     return to_line({
-        {"type",        "hello"},
-        {"daemon",      "telemetryd"},
-        {"version",     SENSORNODE_VERSION},
-        {"interval_ms", interval.count()},
-        {"node",        node},
-        {"mac",         mac.empty() ? json(nullptr) : json(mac)},
-        {"mqtt",        mqtt},
+        {"type",            "hello"},
+        {"daemon",          "telemetryd"},
+        {"version",         SENSORNODE_VERSION},
+        {"interval_ms",     interval.count()},
+        {"node",            node},
+        {"mac",             mac.empty() ? json(nullptr) : json(mac)},
+        {"mqtt",            mqtt.state},
+        {"broker",          broker_json(mqtt)},
+        {"queued",          mqtt.queued < 0 ? json(nullptr) : json(mqtt.queued)},
+        {"last_publish_ts", mqtt.last_publish_ms > 0 ? json(mqtt.last_publish_ms) : json(nullptr)},
     });
 }
 
-std::string make_mqtt_event(const char* state) {
-    return to_line({{"type", "mqtt"}, {"state", state}});
+std::string make_mqtt_test_reply(json reply, const char* error) {
+    if (error) return to_line(error_reply(std::move(reply), error));
+    reply["ok"] = true;
+    return to_line(reply);
+}
+
+std::string make_mqtt_event(const MqttStatus& mqtt) {
+    return to_line({
+        {"type",            "mqtt"},
+        {"state",           mqtt.state},
+        {"broker",          broker_json(mqtt)},
+        {"queued",          mqtt.queued < 0 ? json(nullptr) : json(mqtt.queued)},
+        {"last_publish_ts", mqtt.last_publish_ms > 0 ? json(mqtt.last_publish_ms) : json(nullptr)},
+    });
 }
 
 std::string make_interval_event(std::chrono::milliseconds interval) {
@@ -75,7 +95,9 @@ std::string make_sample_payload(const Sample& s) {
     return to_line(sample_to_json(s));
 }
 
-std::string handle_command(const std::string& line, const Sample* latest, const IntervalSetter& set_interval) {
+std::string handle_command(const std::string& line, const Sample* latest, const IntervalSetter& set_interval,
+                           std::optional<MqttTestRequest>& test) {
+    test.reset();
     json reply = {{"type", "reply"}};
 
     const json req = json::parse(line, nullptr, false);
@@ -111,6 +133,17 @@ std::string handle_command(const std::string& line, const Sample* latest, const 
         }
         set_interval(std::chrono::milliseconds{ms});
         reply["ok"] = true;
+    } else if (cmd == "mqtt_test") {
+        const auto host = req.find("host");
+        const auto port = req.find("port");
+        if (host == req.end() || !host->is_string() || host->get_ref<const std::string&>().empty() ||
+            host->get_ref<const std::string&>().size() > 255 ||
+            port == req.end() || !port->is_number_integer() || port->get<long long>() < 1 ||
+            port->get<long long>() > 65535) {
+            return to_line(error_reply(std::move(reply), "invalid broker"));
+        }
+        test = MqttTestRequest{std::move(reply), host->get<std::string>(), port->get<int>()};
+        return {};
     } else {
         return to_line(error_reply(std::move(reply), "unknown command"));
     }

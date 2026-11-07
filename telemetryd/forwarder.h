@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <deque>
+#include <functional>
 #include <string>
 
 namespace sensornode {
@@ -25,6 +26,11 @@ public:
     void on_connect();
     void save();
 
+    void on_progress(std::function<void()> cb) { on_progress_ = std::move(cb); }
+
+    std::int64_t acked_ts() const noexcept { return acked_ts_; }
+    std::int64_t last_ack_ms() const noexcept { return last_ack_ms_; }   // giờ hệ thống lúc nhận PUBACK gần nhất, 0 nếu chưa có
+
 private:
     struct Inflight {
         int          mid;
@@ -42,7 +48,10 @@ private:
     std::int64_t acked_ts_;
     std::int64_t sent_ts_;
     std::int64_t latest_ts_ = 0;    // không gửi mẫu mới hơn mẫu vừa đo
+    std::int64_t last_ack_ms_ = 0;
     bool         dirty_     = false;
+
+    std::function<void()> on_progress_;
 
     std::deque<Inflight> inflight_;
     Timer                save_timer_;
