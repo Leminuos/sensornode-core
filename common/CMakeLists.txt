@@ -10,6 +10,7 @@ add_library(sensornode_common STATIC
     timer.cpp
     unix_client.cpp
     unix_server.cpp
+    wpa_client.cpp
 )
 
 target_include_directories(sensornode_common PUBLIC ${PROJECT_SOURCE_DIR})
