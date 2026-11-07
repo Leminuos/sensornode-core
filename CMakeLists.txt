@@ -38,6 +38,7 @@ add_subdirectory(telemetryd)
 add_subdirectory(otad)
 add_subdirectory(settingsd)
 add_subdirectory(powerd)
+add_subdirectory(webd)
 add_subdirectory(systemd)
 
 enable_testing()
