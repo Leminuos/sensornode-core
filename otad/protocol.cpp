@@ -30,6 +30,8 @@ const char* to_string(Error e) {
     case Error::no_update_installed: return "no update installed";
     case Error::already_rebooting:   return "already rebooting";
     case Error::trial_boot:          return "trial boot";
+    case Error::mqtt_unavailable:    return "mqtt unavailable";
+    case Error::invalid_file:        return "invalid file";
     }
     return "unknown error";
 }
@@ -80,6 +82,8 @@ json ota_to_json(const Snapshot& s) {
         {"percent",     has_percent ? json(s.percent) : json(nullptr)},
         {"url",         s.url.empty() ? json(nullptr) : json(s.url)},
         {"error",       s.error.empty() ? json(nullptr) : json(s.error)},
+        {"failed_in",   s.failed_in.empty() ? json(nullptr) : json(s.failed_in)},
+        {"source",      s.source.empty() ? json(nullptr) : json(s.source)},
         {"version",     s.version.empty() ? json(nullptr) : json(s.version)},
         {"rolled_back", s.rolled_back.empty() ? json(nullptr) : json(s.rolled_back)},
         {"available",   manifest_to_json(s.available)},
@@ -121,7 +125,19 @@ Command parse_command(const std::string& line) {
             }
             c.url = it->get<std::string>();
         }
+        if (const auto it = req.find("file"); it != req.end()) {
+            if (!it->is_string() || it->get_ref<const std::string&>().empty() || !c.url.empty()) {
+                return reject(std::move(c), Error::invalid_file);
+            }
+            c.file = it->get<std::string>();
+            if (const auto v = req.find("version"); v != req.end()) {
+                if (!v->is_string() || !valid_version(v->get<std::string>())) return reject(std::move(c), Error::invalid_file);
+                c.version = v->get<std::string>();
+            }
+        }
         c.type = CommandType::install;
+    } else if (cmd == "check") {
+        c.type = CommandType::check;
     } else if (cmd == "reboot") {
         c.type = CommandType::reboot;
     } else if (cmd == "dismiss_rollback") {
@@ -154,6 +170,21 @@ std::string make_hello(const Snapshot& ota) {
         {"version", SENSORNODE_VERSION},
         {"ota",     ota_to_json(ota)},
     });
+}
+
+std::string make_check_reply(const Command& cmd, Error err, const Snapshot& ota) {
+    json reply = cmd.reply;
+    reply["ok"] = err == Error::none;
+    if (err != Error::none) {
+        reply["error"] = to_string(err);
+    } else {
+        reply["available"] = manifest_to_json(ota.available);
+    }
+    return to_line(reply);
+}
+
+std::string make_system_event(const SystemStatus& sys) {
+    return to_line({{"type", "system"}, {"system", status_to_json(sys)}});
 }
 
 std::string make_event(OtaChange change, const Snapshot& ota) {

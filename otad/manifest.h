@@ -27,4 +27,7 @@ int compare_versions(std::string_view a, std::string_view b);
 // http(s) url không có khoảng trắng và ký tự điều khiển.
 bool valid_url(std::string_view url);
 
+// 1 đến 64 ký tự [0-9A-Za-z.+_~-], bắt đầu bằng chữ số.
+bool valid_version(const std::string& v);
+
 } // namespace sensornode::ota

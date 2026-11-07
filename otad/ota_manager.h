@@ -26,6 +26,10 @@ public:
     // url rỗng thì cài bản available. Error::none nghĩa là đã nhận lệnh, kết quả báo qua on_change.
     Error install(const std::string& url) { return dispatch({EventType::install, 0, url}); }
 
+    // Cài file client đã tải lên upload_dir. otad xoá file khi cài xong hoặc lỗi.
+    Error install_file(const std::string& path, const std::string& version);
+    void  set_upload_dir(std::string dir) { upload_dir_ = std::move(dir); }
+
     // Chỉ nhận ở done.
     Error reboot() { return dispatch({EventType::reboot}); }
 
@@ -55,6 +59,7 @@ private:
     void  begin_reboot();
     void  finish_install();
     void  fail_install(const std::string& error);
+    void  remove_uploaded();
     void  fail_reboot(const std::string& error);
 
     void enter(OtaState s);
@@ -68,6 +73,8 @@ private:
     const SystemInfo&          sys_;
     std::optional<std::string> running_version_;
     bool                       force_update_ = false;
+    std::string                upload_dir_;
+    std::string                file_version_;   // version của install_file đang chờ begin_install
     Snapshot                   snap_;
     ChangeHandler              on_change_;
 };

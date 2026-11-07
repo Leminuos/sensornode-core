@@ -4,6 +4,8 @@
 #include "common/mqtt_client.h"
 #include "common/signal_fd.h"
 #include "common/systemd.h"
+#include "common/timer.h"
+#include "common/unix_client.h"
 #include "otad/control_server.h"
 #include "otad/installer.h"
 #include "otad/manifest.h"
@@ -25,6 +27,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <sstream>
@@ -32,6 +35,11 @@
 #include <vector>
 
 namespace {
+
+using namespace std::chrono_literals;
+
+constexpr auto kCheckTimeout    = 5s;
+constexpr auto kTrialPollPeriod = 10s;
 
 bool show_help    = false;
 bool show_version = false;
@@ -72,6 +80,8 @@ struct Config {
     int         mqtt_port      = 1883;
     std::string mqtt_topic     = "ota/latest";
     std::string node_id;
+    std::string settings_socket = "/run/sensornode/settings.sock";
+    std::string upload_dir      = "/var/lib/sensornode-ota/upload";
     sensornode::ota::SystemInfo::Paths sys;
 };
 
@@ -95,6 +105,9 @@ void print_usage()
         "  -T, --mqtt-topic TOPIC      manifest topic (default: ota/latest)\n"
         "  -n, --node-id ID            node id in the MQTT client id (default: network MAC)\n"
         "  -F, --force-update          offer every valid manifest, even if not newer than sw_version\n"
+        "  -S, --settings-socket PATH  follow mqtt_host/mqtt_port in settingsd, empty to disable\n"
+        "                              (default: /run/sensornode/settings.sock)\n"
+        "  -u, --upload-dir DIR        files accepted by install {file} (default: /var/lib/sensornode-ota/upload)\n"
         "  -h, --help                  show this help\n"
         "  -v, --version               show version\n"
     );
@@ -102,7 +115,7 @@ void print_usage()
 
 bool parse_args(int argc, char* argv[], Config& cfg)
 {
-    static const char short_opts[] = ":fs:t:p:r:d:w:e:k:m:P:T:n:Fhv";
+    static const char short_opts[] = ":fs:t:p:r:d:w:e:k:m:P:T:n:FS:u:hv";
 
     static const option long_opts[] = {
         {"fake-installer",  no_argument,       nullptr, 'f'},
@@ -119,6 +132,8 @@ bool parse_args(int argc, char* argv[], Config& cfg)
         {"mqtt-topic",      required_argument, nullptr, 'T'},
         {"node-id",         required_argument, nullptr, 'n'},
         {"force-update",    no_argument,       nullptr, 'F'},
+        {"settings-socket", required_argument, nullptr, 'S'},
+        {"upload-dir",      required_argument, nullptr, 'u'},
         {"help",            no_argument,       nullptr, 'h'},
         {"version",         no_argument,       nullptr, 'v'},
         {nullptr,           0,                 nullptr,  0 },
@@ -146,6 +161,8 @@ bool parse_args(int argc, char* argv[], Config& cfg)
         case 'T': cfg.mqtt_topic = optarg; break;
         case 'n': cfg.node_id = optarg; break;
         case 'F': cfg.force_update = true; break;
+        case 'S': cfg.settings_socket = optarg; break;
+        case 'u': cfg.upload_dir = optarg; break;
         case 'h': show_help = true; break;
         case 'v': show_version = true; break;
         case ':':
@@ -249,6 +266,7 @@ int main(int argc, char* argv[])
         auto rebooter = std::make_unique<sensornode::ota::Rebooter>(loop, split_words(cfg.reboot_cmd));
         sensornode::ota::OtaManager ota(std::move(installer), std::move(rebooter), sys, st, cfg.pending_file);
         ota.set_force_update(cfg.force_update);
+        ota.set_upload_dir(cfg.upload_dir);
         if (cfg.force_update) SN_LOG_WARN("ota", "force-update enabled: manifests are not compared with sw_version");
         SN_LOG_INFO("ota", "initial state=%s", sensornode::ota::to_string(ota.snapshot().state));
 
@@ -265,21 +283,61 @@ int main(int argc, char* argv[])
             if (c == sensornode::ota::OtaChange::state) update_status();
         });
 
+        // check: subscribe lại để broker gửi lại manifest retained, trả lời khi manifest tới
+        // hoặc hết kCheckTimeout (broker không giữ manifest nào).
         std::unique_ptr<sensornode::MqttClient> mqtt;
-        if (!cfg.mqtt_host.empty()) {
+        std::vector<std::function<void(sensornode::ota::Error)>> check_waiters;
+        const auto finish_check = [&](sensornode::ota::Error err) {
+            auto waiters = std::move(check_waiters);
+            check_waiters.clear();
+            for (auto& done : waiters) done(err);
+        };
+        sensornode::Timer check_timer(loop, [&](std::uint64_t) {
+            SN_LOG_INFO("ota", "check finished: no manifest received");
+            finish_check(sensornode::ota::Error::none);
+        });
+        control.on_check([&](std::function<void(sensornode::ota::Error)> done) {
+            if (!mqtt || !mqtt->connected()) {
+                done(sensornode::ota::Error::mqtt_unavailable);
+                return;
+            }
+            check_waiters.push_back(std::move(done));
+            if (check_waiters.size() > 1) return;
+            SN_LOG_INFO("ota", "check requested topic=%s", cfg.mqtt_topic.c_str());
+            if (!mqtt->resubscribe(cfg.mqtt_topic, 1)) {
+                finish_check(sensornode::ota::Error::mqtt_unavailable);
+                return;
+            }
+            check_timer.start_oneshot(kCheckTimeout);
+        });
+
+        // Broker lấy từ --mqtt-host, settingsd ghi đè khi người dùng đã đặt mqtt_host.
+        const auto use_broker = [&](const std::string& host, int port) {
+            if (host.empty()) return;
+            if (mqtt) {
+                if (host == mqtt->host() && port == mqtt->port()) return;
+                SN_LOG_NOTICE("mqtt", "broker changed host=%s port=%d", host.c_str(), port);
+                mqtt->set_broker(host, port);
+                return;
+            }
+
             sensornode::MqttClient::Options mopts;
-            mopts.host      = cfg.mqtt_host;
-            mopts.port      = cfg.mqtt_port;
+            mopts.host      = host;
+            mopts.port      = port;
             mopts.client_id = "otad-" + cfg.node_id;
             mqtt = std::make_unique<sensornode::MqttClient>(loop, mopts);
 
             mqtt->subscribe(cfg.mqtt_topic, 1);
             mqtt->on_connect([&]() {
-                SN_LOG_INFO("mqtt", "connected host=%s port=%d", cfg.mqtt_host.c_str(), cfg.mqtt_port);
+                SN_LOG_INFO("mqtt", "connected host=%s port=%d", mqtt->host().c_str(), mqtt->port());
             });
             mqtt->on_disconnect([&](const char* reason, std::chrono::seconds retry_in) {
                 SN_LOG_WARN("mqtt", "disconnected: %s retry_in=%llds", reason,
                             static_cast<long long>(retry_in.count()));
+                if (!check_waiters.empty()) {
+                    check_timer.stop();
+                    finish_check(sensornode::ota::Error::mqtt_unavailable);
+                }
             });
             mqtt->on_message([&](const std::string& topic, std::string_view payload, bool retained) {
                 if (topic != cfg.mqtt_topic) return;
@@ -287,23 +345,54 @@ int main(int argc, char* argv[])
                 // Payload rỗng là cách xoá retained message trên broker.
                 if (payload.empty()) {
                     ota.offer(std::nullopt);
-                    return;
+                } else {
+                    std::string err;
+                    auto m = sensornode::ota::parse_manifest(payload, err);
+                    if (m) {
+                        ota.offer(std::move(m));
+                    } else {
+                        SN_LOG_WARN("mqtt", "manifest rejected: %s topic=%s", err.c_str(), topic.c_str());
+                    }
                 }
-                std::string err;
-                auto m = sensornode::ota::parse_manifest(payload, err);
-                if (!m) {
-                    SN_LOG_WARN("mqtt", "manifest rejected: %s topic=%s", err.c_str(), topic.c_str());
-                    return;
+                if (!check_waiters.empty()) {
+                    check_timer.stop();
+                    finish_check(sensornode::ota::Error::none);
                 }
-                ota.offer(std::move(m));
             });
 
-            SN_LOG_INFO("mqtt", "broker host=%s port=%d client_id=%s topic=%s", cfg.mqtt_host.c_str(),
-                        cfg.mqtt_port, mopts.client_id.c_str(), cfg.mqtt_topic.c_str());
+            SN_LOG_INFO("mqtt", "broker host=%s port=%d client_id=%s topic=%s", host.c_str(),
+                        port, mopts.client_id.c_str(), cfg.mqtt_topic.c_str());
             mqtt->start();
-        } else {
-            SN_LOG_INFO("mqtt", "disabled reason=\"no --mqtt-host\"");
+        };
+        use_broker(cfg.mqtt_host, cfg.mqtt_port);
+        if (!mqtt) SN_LOG_INFO("mqtt", "disabled reason=\"no --mqtt-host\"");
+
+        std::unique_ptr<sensornode::UnixClient> settings;
+        if (!cfg.settings_socket.empty()) {
+            settings = std::make_unique<sensornode::UnixClient>(loop, cfg.settings_socket);
+            settings->on_line([&](const std::string& line) {
+                const auto msg = nlohmann::json::parse(line, nullptr, false);
+                if (msg.is_discarded() || !msg.is_object()) return;
+                const std::string type = msg.value("type", "");
+                if (type != "hello" && type != "changed") return;
+                const nlohmann::json values = msg.value("settings", nlohmann::json::object());
+                if (!values.is_object()) return;
+                const std::string host = values.value("mqtt_host", "");
+                if (host.empty()) use_broker(cfg.mqtt_host, cfg.mqtt_port);
+                else use_broker(host, values.value("mqtt_port", 1883));
+            });
+            settings->start();
         }
+
+        // ota-confirm-boot commit bản chạy thử mà không báo otad, nên hỏi lại U-Boot env cho tới khi xong.
+        sensornode::Timer trial_poll(loop, [&](std::uint64_t) {
+            const auto now = sys.read();
+            if (now.trial_boot()) return;
+            SN_LOG_NOTICE("ota", "trial boot finished ustate=%s", or_unknown(now.ustate).c_str());
+            trial_poll.stop();
+            control.broadcast_system(now);
+        });
+        if (st.trial_boot()) trial_poll.start_periodic(kTrialPollPeriod);
 
         // Chưa có việc background nào để kiểm tra, tick chạy được nghĩa là loop không bị kẹt.
         sensornode::Watchdog watchdog(loop, [] { return true; });

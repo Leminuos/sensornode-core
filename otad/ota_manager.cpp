@@ -17,7 +17,11 @@
 
 #include "common/log.h"
 
+#include <sys/stat.h>
+#include <unistd.h>
+
 #include <algorithm>
+#include <cerrno>
 
 namespace sensornode::ota {
 
@@ -160,15 +164,33 @@ Error OtaManager::on_rebooting(const Event& e) {
     return Error::none;
 }
 
+Error OtaManager::install_file(const std::string& path, const std::string& version) {
+    const std::string prefix = upload_dir_ + "/";
+    struct stat sb{};
+    if (upload_dir_.empty() || path.rfind(prefix, 0) != 0 || path.find("..") != std::string::npos ||
+        path.find('/', prefix.size()) != std::string::npos || ::stat(path.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode)) {
+        SN_LOG_WARN("ota", "install file rejected path=%s", log::quote(path).c_str());
+        return Error::invalid_file;
+    }
+    file_version_ = version;
+    const Error err = dispatch({EventType::install, 0, path});
+    file_version_.clear();
+    return err;
+}
+
 Error OtaManager::begin_install(const std::string& url) {
+    const bool file = !url.empty() && url.front() == '/';
     if (url.empty() && !snap_.available) return Error::no_update_available;
     const std::string target = url.empty() ? snap_.available->url : url;
-    if (!valid_url(target)) return Error::invalid_url;
+    if (!file && !valid_url(target)) return Error::invalid_url;
     if (sys_.read().trial_boot()) return Error::trial_boot;
 
     snap_.url     = target;
-    snap_.version = snap_.available && snap_.available->url == target ? snap_.available->version : std::string();
+    snap_.source  = file ? "file" : "server";
+    snap_.version = file ? file_version_
+                  : snap_.available && snap_.available->url == target ? snap_.available->version : std::string();
     snap_.error.clear();
+    snap_.failed_in.clear();
     snap_.percent = 0;
     SN_LOG_NOTICE("ota", "install started url=%s", log::quote(target).c_str());
     enter(OtaState::downloading);
@@ -192,7 +214,15 @@ void OtaManager::finish_install() {
     SN_LOG_NOTICE("ota", "install succeeded url=%s", log::quote(snap_.url).c_str());
     marker_.record(snap_.version);
     if (snap_.available && snap_.available->url == snap_.url) snap_.available.reset();
+    remove_uploaded();
     enter(OtaState::done);
+}
+
+void OtaManager::remove_uploaded() {
+    if (snap_.source != "file") return;
+    if (::unlink(snap_.url.c_str()) != 0) {
+        SN_LOG_WARN("ota", "remove uploaded file failed: %s path=%s", log::errstr(errno).c_str(), snap_.url.c_str());
+    }
 }
 
 void OtaManager::dismiss_rollback() {
@@ -204,8 +234,11 @@ void OtaManager::dismiss_rollback() {
 }
 
 void OtaManager::fail_install(const std::string& error) {
-    snap_.error = error.empty() ? "unknown error" : error;
-    SN_LOG_ERR("ota", "install failed: %s url=%s", snap_.error.c_str(), log::quote(snap_.url).c_str());
+    snap_.error     = error.empty() ? "unknown error" : error;
+    snap_.failed_in = snap_.state == OtaState::installing ? "install" : "download";
+    SN_LOG_ERR("ota", "install failed in %s: %s url=%s", snap_.failed_in.c_str(), snap_.error.c_str(),
+               log::quote(snap_.url).c_str());
+    remove_uploaded();
     enter(OtaState::failed);
 }
 

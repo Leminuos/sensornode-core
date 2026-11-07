@@ -319,6 +319,21 @@ class RollbackTest(OtadTestCase):
         self.assertIsNone(c.hello["ota"]["version"])
 
 
+class TrialCommitTest(OtadTestCase):
+    def test_system_event_after_commit(self):
+        o = self.otad(running="B", active_slot="B", ustate="1", boot_count="1")
+        c = self.connect(o)
+        self.assertEqual(c.cmd({"cmd": "status"})["system"]["ustate"], 1)
+        otadenv.write_env(o.dir, {"active_slot": "B", "ustate": "0", "boot_count": "0", "boot_limit": "3"})
+        ev = c.wait_type("system", timeout=15)
+        self.assertEqual((ev["system"]["ustate"], ev["system"]["active_slot"]), (0, "B"))
+
+    def test_check_without_mqtt(self):
+        c = self.connect(self.otad())
+        r = c.cmd({"cmd": "check", "id": 7})
+        self.assertEqual((r["ok"], r["error"], r["id"]), (False, "mqtt unavailable", 7))
+
+
 class StateMachineTest(OtadTestCase):
     URL = "http://host:8000/release/x-0.3.0.swu"
 
@@ -338,7 +353,27 @@ class StateMachineTest(OtadTestCase):
         c.cmd({"cmd": "install", "url": "http://host/fail.swu"})
         last = c.wait_state("failed")[-1]
         self.assertEqual(last["ota"]["error"], "simulated failure")
+        self.assertEqual(last["ota"]["failed_in"], "install")
         self.assertTrue(c.cmd({"cmd": "install", "url": self.URL})["ok"])
+        self.assertIsNone(c.wait_state("downloading")[-1]["ota"]["failed_in"])
+
+    def test_install_uploaded_file(self):
+        up = os.path.join(WORKDIR, self._testMethodName + "-upload")
+        shutil.rmtree(up, ignore_errors=True)
+        os.makedirs(up)
+        path = os.path.join(up, "x.swu")
+        with open(path, "wb") as f:
+            f.write(b"swu")
+        c = self.connect(self.otad("-f", "-u", up))
+        bad = [{"file": "/etc/passwd"}, {"file": os.path.join(up, "missing.swu")},
+               {"file": os.path.join(up, "..", "x.swu")}, {"file": path, "url": self.URL},
+               {"file": path, "version": "v1"}]
+        for extra in bad:
+            self.assertEqual(c.cmd({"cmd": "install", **extra})["error"], "invalid file", extra)
+        self.assertTrue(c.cmd({"cmd": "install", "file": path, "version": "0.3.0"})["ok"])
+        done = c.wait_state("done")[-1]["ota"]
+        self.assertEqual((done["source"], done["version"], done["url"]), ("file", "0.3.0", path))
+        self.assertFalse(os.path.exists(path))
 
     def test_busy(self):
         c = self.connect(self.otad("-f"))
@@ -615,6 +650,43 @@ class MqttTest(OtadTestCase):
         b.publish("")
         self.assertIsNone(c.wait_type("available")["ota"]["available"])
         self.assertIn("manifest not newer version=0.2.0 running=0.2.0", o.log())
+
+    def test_check_resends_retained_manifest(self):
+        b = self.broker()
+        o = self.otad_with(b)
+        c = self.connect(o)
+        self.wait_log(o, "mqtt: connected")
+        r = c.cmd({"cmd": "check"}, timeout=8)
+        self.assertTrue(r["ok"])
+        self.assertIsNone(r["available"])
+        b.publish(manifest("0.3.0"))
+        c.wait_type("available")
+        r = c.cmd({"cmd": "check"}, timeout=8)
+        self.assertEqual(r["available"]["version"], "0.3.0")
+        self.assertIn("check requested", o.log())
+
+    def test_broker_from_settingsd(self):
+        b = self.broker()
+        b.publish(manifest("0.3.0"))
+        sock = os.path.join(WORKDIR, self._testMethodName + ".sock")
+        if os.path.exists(sock):
+            os.unlink(sock)
+        srv = socket.socket(socket.AF_UNIX)
+        self.addCleanup(srv.close)
+        srv.bind(sock)
+        srv.listen(1)
+        with socket.socket() as tmp:
+            tmp.bind(("127.0.0.1", 0))
+            dead = tmp.getsockname()[1]
+        o = self.otad("-f", "-m", "127.0.0.1", "-P", str(dead), "-S", sock)
+        c = self.connect(o)
+        srv.settimeout(5)
+        conn, _ = srv.accept()
+        self.addCleanup(conn.close)
+        conn.sendall(json.dumps({"type": "changed", "keys": ["mqtt_host", "mqtt_port"], "source": "web",
+                                 "settings": {"mqtt_host": "127.0.0.1", "mqtt_port": b.port}}).encode() + b"\n")
+        self.assertEqual(c.wait_type("available")["ota"]["available"]["version"], "0.3.0")
+        self.assertIn(f"broker changed host=127.0.0.1 port={b.port}", o.log())
 
     def test_invalid_manifest_keeps_previous(self):
         b = self.broker()

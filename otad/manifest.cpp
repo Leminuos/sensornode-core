@@ -35,13 +35,6 @@ constexpr std::size_t kMaxPayload    = 4096;
 constexpr std::size_t kMaxVersionLen = 64;
 constexpr std::size_t kMaxUrlLen     = 1024;
 
-bool valid_version(const std::string& v) {
-    if (v.empty() || v.size() > kMaxVersionLen) return false;
-    if (!std::isdigit(static_cast<unsigned char>(v.front()))) return false;
-    return std::all_of(v.begin(), v.end(), [](unsigned char c) {
-        return std::isalnum(c) || c == '.' || c == '+' || c == '_' || c == '~' || c == '-';
-    });
-}
 
 bool valid_sha256(const std::string& s) {
     return s.size() == 64 && std::all_of(s.begin(), s.end(), [](unsigned char c) {
@@ -66,6 +59,14 @@ std::string_view next_part(std::string_view& s) {
 }
 
 } // namespace
+
+bool valid_version(const std::string& v) {
+    if (v.empty() || v.size() > kMaxVersionLen) return false;
+    if (!std::isdigit(static_cast<unsigned char>(v.front()))) return false;
+    return std::all_of(v.begin(), v.end(), [](unsigned char c) {
+        return std::isalnum(c) || c == '.' || c == '+' || c == '_' || c == '~' || c == '-';
+    });
+}
 
 bool valid_url(std::string_view url) {
     if (url.empty() || url.size() > kMaxUrlLen) return false;

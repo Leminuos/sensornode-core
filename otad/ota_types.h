@@ -24,6 +24,8 @@ enum class Error {
     no_update_installed,
     already_rebooting,
     trial_boot,
+    mqtt_unavailable,
+    invalid_file,
 };
 
 enum class EventType {
@@ -49,6 +51,8 @@ struct Snapshot {
     int         percent = 0;
     std::string url;
     std::string error;
+    std::string failed_in;      // "download" hoặc "install" khi state là failed
+    std::string source;         // "server" hoặc "file", rỗng khi chưa cài lần nào
     std::string version;        // version đang cài, rỗng nếu cài theo url ngoài manifest
     std::string rolled_back;    // version vừa bị U-Boot rollback, rỗng nếu không có
     std::optional<Manifest> available;

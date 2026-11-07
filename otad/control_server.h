@@ -5,6 +5,8 @@
 #include "otad/protocol.h"
 #include "otad/system_info.h"
 
+#include <functional>
+#include <optional>
 #include <string>
 
 namespace sensornode::ota {
@@ -12,16 +14,22 @@ namespace sensornode::ota {
 // Nối control socket với OtaManager: nhận lệnh, thực thi, gửi reply và event.
 class ControlServer {
 public:
+    using CheckHandler = std::function<void(std::function<void(Error)> done)>;
+
     ControlServer(EventLoop& loop, const std::string& path, const SystemInfo& sys, OtaManager& ota);
 
+    void on_check(CheckHandler h) { on_check_ = std::move(h); }
+
     void broadcast(OtaChange change, const Snapshot& ota);
+    void broadcast_system(const SystemStatus& sys);
 
 private:
-    std::string execute(const Command& cmd);
+    std::optional<std::string> execute(UnixServer::ClientId id, const Command& cmd);
 
     UnixServer        server_;
     const SystemInfo& sys_;
     OtaManager&       ota_;
+    CheckHandler      on_check_;
 };
 
 } // namespace sensornode::ota

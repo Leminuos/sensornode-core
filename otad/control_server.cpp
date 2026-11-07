@@ -33,7 +33,7 @@ ControlServer::ControlServer(EventLoop& loop, const std::string& path, const Sys
 
     server_.on_line([this](UnixServer::ClientId id, const std::string& line) {
         SN_LOG_DEBUG("ipc", "line received cid=%" PRIu64 " line=%s", id, log::quote(line).c_str());
-        server_.send(id, execute(parse_command(line)));
+        if (const auto reply = execute(id, parse_command(line))) server_.send(id, *reply);
     });
 }
 
@@ -41,16 +41,26 @@ void ControlServer::broadcast(OtaChange change, const Snapshot& ota) {
     server_.broadcast(make_event(change, ota));
 }
 
-std::string ControlServer::execute(const Command& cmd) {
+void ControlServer::broadcast_system(const SystemStatus& sys) {
+    server_.broadcast(make_system_event(sys));
+}
+
+std::optional<std::string> ControlServer::execute(UnixServer::ClientId id, const Command& cmd) {
     switch (cmd.type) {
     case CommandType::invalid: return make_reply(cmd, cmd.error);
     case CommandType::ping:    return make_reply(cmd, Error::none);
     case CommandType::status:  return make_status_reply(cmd, ota_.snapshot(), sys_.read());
-    case CommandType::install: return make_reply(cmd, ota_.install(cmd.url));
+    case CommandType::install:
+        return make_reply(cmd, cmd.file.empty() ? ota_.install(cmd.url) : ota_.install_file(cmd.file, cmd.version));
     case CommandType::reboot:  return make_reply(cmd, ota_.reboot());
     case CommandType::dismiss_rollback:
         ota_.dismiss_rollback();
         return make_reply(cmd, Error::none);
+    case CommandType::check:
+        if (!on_check_) return make_check_reply(cmd, Error::mqtt_unavailable, ota_.snapshot());
+        // Client có thể đã ngắt kết nối khi done được gọi, send() tự bỏ qua id không còn.
+        on_check_([this, id, cmd](Error err) { server_.send(id, make_check_reply(cmd, err, ota_.snapshot())); });
+        return std::nullopt;
     }
     return make_reply(cmd, Error::unknown_command);
 }
