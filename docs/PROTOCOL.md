@@ -4,9 +4,9 @@ Tài liệu mô tả cách client nói chuyện với các daemon của sensorno
 
 | Daemon | Socket | Quyền | Lệnh |
 |---|---|---|---|
-| telemetryd | `/run/sensornode/telemetry.sock` | `sensornode` | `ping`, `get_latest`, `set_interval` |
+| telemetryd | `/run/sensornode/telemetry.sock` | `sensornode` | `ping`, `get_latest`, `set_interval`, `mqtt_test` |
 | settingsd | `/run/sensornode/settings.sock` | `sensornode` | `ping`, `set`, `reset` |
-| otad | `/run/sensornode/ota.sock` | root | `ping`, `status`, `install`, `reboot`, `dismiss_rollback` |
+| otad | `/run/sensornode/ota.sock` | root | `ping`, `status`, `install`, `reboot`, `dismiss_rollback`, `check` |
 | powerd | `/run/sensornode/power.sock` | root | `ping`, `reboot` |
 
 ```mermaid
@@ -22,7 +22,8 @@ flowchart LR
     UI <-->|settings.sock| S
     UI <-->|ota.sock| O
     UI <-->|power.sock| P
-    T -->|đọc sampling_period_s lúc khởi động| S
+    T -->|sampling_period_s lúc khởi động, theo dõi mqtt_host| S
+    O -->|theo dõi mqtt_host| S
     T -->|publish telemetry, status| B
     B -->|ota/latest| O
 ```
@@ -147,11 +148,14 @@ sequenceDiagram
 
 ```json
 {
+    "broker": {"host": "192.168.137.10", "port": 1883},
     "daemon": "telemetryd",
     "interval_ms": 5000,
+    "last_publish_ts": 1793691286913,
     "mac": "64:cf:d9:d7:21:24",
     "mqtt": "connected",
     "node": "64cfd9d72124",
+    "queued": 0,
     "type": "hello",
     "version": "0.1.0"
 }
@@ -163,17 +167,20 @@ sequenceDiagram
 | `node` | Device id, dùng trong topic MQTT |
 | `mac` | MAC dùng để sinh `node`, `null` nếu không đọc được |
 | `mqtt` | `disabled`, `connecting`, `connected`, `disconnected` |
+| `broker` | Broker đang dùng, `null` khi MQTT tắt |
+| `queued` | Số mẫu trong DB chưa được broker xác nhận (PUBACK), `null` khi MQTT tắt |
+| `last_publish_ts` | Giờ hệ thống lúc nhận PUBACK gần nhất, `null` nếu chưa gửi được mẫu nào từ lúc daemon chạy |
 
-Lúc khởi động, telemetryd chạy theo `--interval-ms` rồi đổi sang `sampling_period_s` khi đọc được từ settingsd (`--settings-socket`, chuỗi rỗng để tắt).
+Lúc khởi động, telemetryd chạy theo `--interval-ms` rồi đổi sang `sampling_period_s` khi đọc được từ settingsd (`--settings-socket`, chuỗi rỗng để tắt). telemetryd giữ kết nối với settingsd: khi `mqtt_host` khác rỗng, telemetryd dùng `mqtt_host`/`mqtt_port` thay cho `--mqtt-host`/`--mqtt-port` và chuyển broker ngay khi nhận event `changed`.
 
 ### Daemon tự gửi: event `mqtt` và `interval`
 
 ```json
-{"state": "disconnected", "type": "mqtt"}
+{"broker": {"host": "192.168.137.10", "port": 1883}, "last_publish_ts": 1793691286913, "queued": 3, "state": "disconnected", "type": "mqtt"}
 {"interval_ms": 10000, "type": "interval"}
 ```
 
-`mqtt` gửi khi kết nối broker đổi trạng thái, `interval` gửi khi chu kỳ đo đổi.
+`mqtt` gửi ngay khi kết nối broker đổi trạng thái, và gửi khi `queued` hoặc `last_publish_ts` đổi nhưng gộp lại tối đa một lần mỗi giây. Các field giống trong `hello`. `interval` gửi khi chu kỳ đo đổi.
 
 ### Daemon tự gửi: event `sample`
 
@@ -269,6 +276,22 @@ Lấy lần đo gần nhất.
 |---|---|
 | `invalid interval` | Thiếu `interval_ms`, không phải số nguyên hoặc ngoài `1000` đến `3600000` |
 
+### Lệnh `mqtt_test`
+
+Thử kết nối tới một broker bằng client tạm, không đổi broker đang dùng. Reply gửi khi kết nối được, khi kết nối lỗi, hoặc sau 5 giây.
+
+```json
+{"cmd": "mqtt_test", "host": "192.168.1.5", "id": 3, "port": 1883}
+{"cmd": "mqtt_test", "id": 3, "ok": true, "type": "reply"}
+```
+
+| `error` | Nguyên nhân |
+|---|---|
+| `invalid broker` | `host` rỗng, dài quá 255 ký tự, hoặc `port` ngoài `1` đến `65535` |
+| `busy` | Lượt thử trước chưa xong |
+| `timeout` | Broker không trả lời trong 5 giây |
+| Chuỗi khác | Lý do kết nối lỗi của libmosquitto, vd `Connection refused` |
+
 ## settingsd
 
 Lưu các thông số người dùng đổi được.
@@ -283,7 +306,8 @@ sequenceDiagram
 
     C->>S: set brightness=50
     S-->>C: reply ok=true
-    Note over S: lưu xuống file, không gửi event
+    S-->>C: changed (gửi tới mọi client)
+    Note over S: lưu xuống file sau 2 giây không đổi
 ```
 
 | Key | Kiểu | Mặc định | Giá trị hợp lệ |
@@ -296,6 +320,8 @@ sequenceDiagram
 | `language` | string | `"vi"` | `"vi"`, `"en"` |
 | `location` | string | `"Hanoi"` | Id thành phố do UI định nghĩa |
 | `timezone` | string | `"Asia/Ho_Chi_Minh"` | Tên IANA |
+| `mqtt_host` | string | `""` | Broker cho telemetryd và otad. Rỗng nghĩa là dùng `--mqtt-host` của daemon |
+| `mqtt_port` | int | `1883` | `1` đến `65535` |
 
 `location` và `timezone` tách riêng vì nhiều thành phố dùng chung một timezone.
 
@@ -329,9 +355,12 @@ sequenceDiagram
     "cmd": "set",
     "id": 2,
     "key": "brightness",
+    "source": "hmi",
     "value": 50
 }
 ```
+
+`source` không bắt buộc, là chuỗi tối đa 16 ký tự để client tự xưng tên (`hmi`, `web`). settingsd chép nó vào event `changed`.
 
 **Daemon trả về**
 
@@ -351,7 +380,7 @@ sequenceDiagram
 
 ### Lệnh `reset`
 
-Đưa mọi thông số về mặc định và ghi file ngay, không chờ như `set`. Key không có trong bảng cũng bị xoá khỏi file.
+Đưa mọi thông số về mặc định và ghi file ngay, không chờ như `set`. Key không có trong bảng cũng bị xoá khỏi file. `mqtt_host` và `mqtt_port` được giữ nguyên, vì thiết bị không màn hình mất liên lạc nếu mất broker.
 
 **Client gửi**
 
@@ -386,7 +415,26 @@ sequenceDiagram
 |---|---|
 | `save failed` | Không ghi được file. Giá trị trong bộ nhớ đã về mặc định và sẽ được ghi lại ở lần `set` hoặc khi dừng daemon |
 
-settingsd không có event. Thay đổi từ một client không được báo cho các client khác; giá trị mới chỉ có trong `hello` của lần kết nối sau.
+`reset` cũng nhận `source` như `set`.
+
+### Daemon tự gửi: event `changed`
+
+Gửi tới mọi client, kể cả client vừa gửi lệnh, sau reply của `set` hoặc `reset` làm giá trị thật sự đổi. `set` đúng giá trị đang có thì không có event.
+
+```json
+{
+    "keys": ["brightness"],
+    "settings": { ... },
+    "source": "hmi",
+    "type": "changed"
+}
+```
+
+| Field | Ý nghĩa |
+|---|---|
+| `keys` | Các key vừa đổi |
+| `settings` | Toàn bộ thông số sau khi đổi, cùng dạng với `hello` |
+| `source` | `source` của lệnh, `null` nếu lệnh không có |
 
 ## otad
 
@@ -435,8 +483,10 @@ Trạng thái OTA, có mặt trong `hello`, reply của `status` và mọi event
         "version": "0.3.0"
     },
     "error": null,
+    "failed_in": null,
     "percent": 40,
     "rolled_back": null,
+    "source": "server",
     "state": "downloading",
     "url": "http://192.168.137.10:8000/release/x-0.3.0.swu",
     "version": "0.3.0"
@@ -449,6 +499,8 @@ Trạng thái OTA, có mặt trong `hello`, reply của `status` và mọi event
 | `percent` | `0` đến `100` khi đang tải hoặc cài, `100` ở `done` và `rebooting`, còn lại `null` |
 | `url` | url của lần cài gần nhất, `null` nếu chưa cài |
 | `error` | Lỗi cài ở `failed`, hoặc lỗi lệnh reboot ở `done`. Còn lại `null` |
+| `failed_in` | `download` hoặc `install` ở `failed`: lỗi xảy ra khi đang tải hay đang ghi slot. Còn lại `null` |
+| `source` | `server` khi cài từ url, `file` khi cài từ file đã tải lên, `null` khi chưa cài lần nào |
 | `version` | Version đang cài, `null` nếu cài theo url ngoài manifest |
 | `rolled_back` | Version vừa bị U-Boot rollback, `null` nếu không có hoặc đã `dismiss_rollback` |
 | `available` | Manifest bản mới hơn firmware đang chạy, `null` nếu không có |
@@ -476,6 +528,7 @@ Cài xong, otad ghi `version` vào `--pending-file`. Lần boot sau, nếu `usta
 | `progress` | `ota.percent` đổi trong lúc tải hoặc cài |
 | `available` | `ota.available` đổi, ví dụ có manifest mới qua MQTT |
 | `rollback` | `ota.rolled_back` bị xoá bởi `dismiss_rollback` |
+| `system` | Bản chạy thử vừa được commit. Có object `system` như reply của `status`, không có `ota` |
 
 ```json
 {
@@ -539,7 +592,7 @@ Field không đọc được có giá trị `null`. Kết hợp các field:
 | `ustate=1`, `running_slot` khác `active_slot` | Đã cài xong, chờ reboot |
 | `ustate=1`, `running_slot` bằng `active_slot` | Đang boot thử bản mới, chưa commit |
 
-otad không phát event khi `ota-confirm-boot` commit. Client muốn biết lúc commit xong phải gửi lại `status`.
+`ota-confirm-boot` commit mà không báo otad, nên khi khởi động ở trạng thái boot thử, otad đọc lại U-Boot env mỗi 10 giây. Khi `ustate` về `0`, otad gửi event `system` một lần rồi thôi đọc.
 
 ### Lệnh `install`
 
@@ -567,6 +620,16 @@ Cài firmware. Có `url` thì cài từ url đó, không có thì cài bản tro
 ```
 
 Sau đó otad tự gửi các event `state` và `progress` như trong sơ đồ luồng cài đặt.
+
+Cài từ file đã có trên thiết bị (webd nhận file người dùng tải lên):
+
+```json
+{"cmd": "install", "file": "/data/upload/upload.swu", "id": 4, "version": "0.3.0"}
+```
+
+`file` phải là file thường nằm ngay trong `--upload-dir`, không đi kèm `url`. `version` không bắt buộc, client đọc từ `sw-description` của file. otad xoá file khi cài xong hoặc cài lỗi. Ở chế độ này không có giai đoạn tải về, `percent` của `downloading` đứng yên tới khi SWUpdate bắt đầu ghi slot.
+
+otad cũng theo dõi `mqtt_host`/`mqtt_port` của settingsd như telemetryd (`--settings-socket`).
 
 ### Lệnh `reboot`
 
@@ -596,17 +659,30 @@ Khởi động vào slot vừa cài, chỉ nhận ở `done`.
 
 Client đã báo rollback cho người dùng. otad xoá marker và `ota.rolled_back`, luôn trả `ok`.
 
+### Lệnh `check`
+
+Hỏi broker manifest mới nhất. otad subscribe lại `ota/latest` để broker gửi lại retained message, rồi trả lời khi nhận được manifest hoặc sau 5 giây nếu broker không giữ manifest nào. Manifest nhận được đi qua cùng đường với manifest thường, nên có thể kèm event `available`.
+
+```json
+{"cmd": "check", "id": 5}
+{"available": {"version": "0.3.0", ...}, "cmd": "check", "id": 5, "ok": true, "type": "reply"}
+```
+
+`available` là `ota.available` sau khi kiểm tra, `null` nghĩa là đang dùng bản mới nhất.
+
 ### Lỗi
 
 | `error` | Lệnh | Nguyên nhân |
 |---|---|---|
 | `no update available` | `install` | Không có url và chưa có `ota.available` |
 | `invalid url` | `install` | url không phải chuỗi http(s), rỗng, có khoảng trắng hoặc dài quá 1024 ký tự |
+| `invalid file` | `install` | `file` không nằm trong `--upload-dir`, không tồn tại, đi kèm `url`, hoặc `version` sai định dạng |
 | `busy` | `install`, `reboot` | Đang tải hoặc cài |
 | `reboot pending` | `install` | Đã cài xong, phải reboot trước |
 | `trial boot` | `install` | Bản đang chạy chưa được commit |
 | `no update installed` | `reboot` | Chưa cài xong bản nào |
 | `already rebooting` | `reboot` | Lệnh reboot trước đang chạy |
+| `mqtt unavailable` | `check` | otad chạy không có MQTT, hoặc đang mất kết nối broker |
 
 ## powerd
 
