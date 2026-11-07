@@ -6,11 +6,13 @@ configure_file(sensornode-telemetryd.service.in sensornode-telemetryd.service @O
 configure_file(sensornode-otad.service.in sensornode-otad.service @ONLY)
 configure_file(sensornode-settingsd.service.in sensornode-settingsd.service @ONLY)
 configure_file(sensornode-powerd.service.in sensornode-powerd.service @ONLY)
+configure_file(sensornode-webd.service.in sensornode-webd.service @ONLY)
 
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/sensornode-telemetryd.service
               ${CMAKE_CURRENT_BINARY_DIR}/sensornode-otad.service
               ${CMAKE_CURRENT_BINARY_DIR}/sensornode-settingsd.service
               ${CMAKE_CURRENT_BINARY_DIR}/sensornode-powerd.service
+              ${CMAKE_CURRENT_BINARY_DIR}/sensornode-webd.service
         DESTINATION ${SENSORNODE_SYSTEMD_UNITDIR})
 install(FILES sensornode-tmpfiles.conf
         DESTINATION ${SENSORNODE_TMPFILESDIR} RENAME sensornode.conf)
@@ -24,3 +26,5 @@ install(FILES sensornode-settingsd.default
         DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/default RENAME sensornode-settingsd)
 install(FILES sensornode-powerd.default
         DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/default RENAME sensornode-powerd)
+install(FILES sensornode-webd.default
+        DESTINATION ${CMAKE_INSTALL_FULL_SYSCONFDIR}/default RENAME sensornode-webd)

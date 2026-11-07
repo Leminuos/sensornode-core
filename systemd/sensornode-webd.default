@@ -1,0 +1,5 @@
+# Tham số dòng lệnh cho sensornode-webd
+WEBD_ARGS=""
+#WEBD_ARGS="--port 8080 --db-path /data/telemetry/telemetry.db"
+
+#SENSORNODE_LOG_LEVEL=debug
