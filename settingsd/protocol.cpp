@@ -16,6 +16,35 @@ json error_reply(json reply, const char* msg) {
     return reply;
 }
 
+constexpr std::size_t kMaxSource = 16;
+
+// Client tự đặt tên mình để client khác biết thay đổi đến từ đâu.
+json source_of(const json& req) {
+    const auto it = req.find("source");
+    if (it == req.end() || !it->is_string() || it->get_ref<const std::string&>().size() > kMaxSource) {
+        return nullptr;
+    }
+    return *it;
+}
+
+std::string make_changed(const Store& store, json keys, json source) {
+    return to_line({
+        {"type",     "changed"},
+        {"settings", store.values()},
+        {"keys",     std::move(keys)},
+        {"source",   std::move(source)},
+    });
+}
+
+json changed_keys(const json& before, const json& after) {
+    json keys = json::array();
+    for (const auto& [k, v] : after.items()) {
+        const auto it = before.find(k);
+        if (it == before.end() || *it != v) keys.push_back(k);
+    }
+    return keys;
+}
+
 } // namespace
 
 std::string make_hello(const Store& store) {
@@ -27,7 +56,8 @@ std::string make_hello(const Store& store) {
     });
 }
 
-std::string handle_command(const std::string& line, Store& store) {
+std::string handle_command(const std::string& line, Store& store, std::string& event) {
+    event.clear();
     json reply = {{"type", "reply"}};
 
     const json req = json::parse(line, nullptr, false);
@@ -56,12 +86,19 @@ std::string handle_command(const std::string& line, Store& store) {
         }
         if (value == req.end()) return to_line(error_reply(std::move(reply), "invalid value"));
 
+        const json before = store.values();
         if (const char* err = store.set(key->get<std::string>(), *value)) {
             return to_line(error_reply(std::move(reply), err));
         }
         reply["ok"] = true;
+        json keys = changed_keys(before, store.values());
+        if (!keys.empty()) event = make_changed(store, std::move(keys), source_of(req));
     } else if (cmd == "reset") {
-        if (!store.reset()) return to_line(error_reply(std::move(reply), "save failed"));
+        const json before = store.values();
+        const bool saved  = store.reset();
+        json keys = changed_keys(before, store.values());
+        if (!keys.empty()) event = make_changed(store, std::move(keys), source_of(req));
+        if (!saved) return to_line(error_reply(std::move(reply), "save failed"));
         reply["ok"]       = true;
         reply["settings"] = store.values();
     } else {

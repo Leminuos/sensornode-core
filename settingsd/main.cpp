@@ -148,8 +148,10 @@ int main(int argc, char* argv[])
             SN_LOG_INFO("ipc", "client disconnected: %s cid=%" PRIu64, reason, id);
         });
 
+        std::string event;
         server.on_line([&](sensornode::UnixServer::ClientId id, const std::string& line) {
-            server.send(id, sensornode::settings::handle_command(line, store));
+            server.send(id, sensornode::settings::handle_command(line, store, event));
+            if (!event.empty()) server.broadcast(event);
         });
 
         sensornode::Watchdog watchdog(loop, [] { return true; });
