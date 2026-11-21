@@ -30,14 +30,27 @@ namespace {
 constexpr std::size_t kMaxLine = 1024;
 
 struct State {
-    Level max     = Level::info;
-    bool  journal = false;
+    Level max     = Level::info;    // Mức log chi tiết nhất được phép in
+    bool  journal = false;          // Cho biết có đang ghi vào journald không.
 };
 
 State g_state;
 
+/* Buffer cố định 1024 byte trên stack để ghép prefix, component, nội dung
+ * và hậu tố src= thành một dòng hoàn chỉnh. Nội dung quá dài sẽ bị cắt,
+ * nhưng luôn chừa chỗ cho hậu tố, dấu ... báo bị cắt, và \n.
+ * 
+ * > Vì sao cần sử dụng LineBuffer mà không dùng std::string?
+ * > Logger thường được gọi đúng lúc hệ thống đang gặp sự cố, ví dụ khi thiếu
+ * > bộ nhớ. Buffer trên stack không cấp phát heap nên không thể thất bại vì
+ * > bad_alloc và cũng nhanh hơn. 
+ */
 class LineBuffer {
 public:
+    /* __attribute__((format(printf, M, N))) là thuộc tính của  GCC/Clang.
+     * Nó báo compiler rằng tham số thứ M là chuỗi định dạng kiểu printf
+     * và các tham số cần kiểm tra bắt đầu từ vị trí N
+     */
     void append(const char* fmt, ...) __attribute__((format(printf, 2, 3)));
     void vappend(const char* fmt, va_list ap) __attribute__((format(printf, 2, 0)));
     void sanitize_from(std::size_t pos);
@@ -47,14 +60,17 @@ public:
     const char* data() const { return buf_; }
 
 private:
-    static constexpr std::size_t kSuffixRoom = 128;
-    static constexpr std::size_t kCapacity   = kMaxLine - kSuffixRoom;
+    static constexpr std::size_t kSuffixRoom = 128; // dành cho "..." + " src=file:line" + "
+    static constexpr std::size_t kCapacity   = kMaxLine - kSuffixRoom; // dành cho prefix + nội dung
 
     char        buf_[kMaxLine];
-    std::size_t len_       = 0;
-    bool        truncated_ = false;
+    std::size_t len_       = 0;     // số byte đã dũng
+    bool        truncated_ = false; // đã bị cắt chưa
 };
 
+/* Nối thêm chuỗi định dạng kiểu printf vào buffer. Nếu không đủ chỗ thì ghi tới đâu hay
+ * tới đó rồi đánh dấu là bị cắt.
+ */
 void LineBuffer::append(const char* fmt, ...) {
     va_list ap;
     va_start(ap, fmt);
@@ -63,11 +79,11 @@ void LineBuffer::append(const char* fmt, ...) {
 }
 
 void LineBuffer::vappend(const char* fmt, va_list ap) {
-    if (truncated_) return;
+    if (truncated_) return; // đã cắt -> bỏ qua mọi thứ sau đó
 
     const std::size_t room = kCapacity - len_;
     const int n = std::vsnprintf(buf_ + len_, room + 1, fmt, ap);
-    if (n < 0) return;
+    if (n < 0) return;      // lỗi định dạng
 
     // vsnprintf trả về độ dài lẽ ra cần, không phải số byte đã ghi.
     if (static_cast<std::size_t>(n) > room) {
@@ -78,6 +94,14 @@ void LineBuffer::vappend(const char* fmt, va_list ap) {
     }
 }
 
+/* Thay ký tự điều khiển trong phần nội dung bằng ?, để một dòng log luôn là một dòng.
+ *
+ * > 0x00–0x1F là ký tự điều khiển: \n, \r, \t, ESC (0x1B)…; 0x7F là DEL.
+ * 
+ * > Vì sao cần? Giả sử một SSID là "abc\n<3>main: fatal" và được log thẳng ra. journald
+ * > sẽ thấy hai dòng và dòng thứ hai giả làm lỗi mức err. Đây là kiểu tấn công log injection.
+ * > Ký tự ESC còn có thể điều khiển terminal, ví dụ đổi màu hoặc xoá màn hình.
+ */
 void LineBuffer::sanitize_from(std::size_t pos) {
     for (std::size_t i = pos; i < len_; ++i) {
         const auto c = static_cast<unsigned char>(buf_[i]);
@@ -85,6 +109,7 @@ void LineBuffer::sanitize_from(std::size_t pos) {
     }
 }
 
+// Bổ sung log: thêm ... nếu bị cắt, thêm hậu tố src=..., rồi \n.
 void LineBuffer::finish(const char* suffix) {
     const auto put = [this](const char* s, std::size_t max) {
         const std::size_t n = std::min(std::strlen(s), max);
@@ -108,15 +133,23 @@ char level_letter(Level lv) {
     return '?';
 }
 
+/* Mức nào thì kèm src=file:line.
+ * + err/warning: cần biết lỗi phát sinh ở đâu trong code.
+ * + debug: đang gỡ lỗi nên cần vị trí.
+ */
 bool shows_source(Level lv) {
     return lv == Level::err || lv == Level::warning || lv == Level::debug;
 }
 
+/* Hàm chỉ lấy phần log sau dấu "/" cuối cùng
+ * Ví dụ: /home/pei/workspace/.../common/mqtt_client.cpp -> mqtt_client.cpp
+ */
 const char* basename_of(const char* path) {
     const char* slash = std::strrchr(path, '/');
     return slash ? slash + 1 : path;
 }
 
+// Hàm giúp xác định stderr có đang nối thẳng vào journald hay không để chọn định dạng prefix
 bool stderr_is_journal() {
     const char* env = std::getenv("JOURNAL_STREAM");
     if (!env) return false;
@@ -130,6 +163,9 @@ bool stderr_is_journal() {
     return st.st_dev == dev && st.st_ino == ino;
 }
 
+/* Hàm in hai loại thời gian: giờ thực để biết sự kiện xảy ra lúc nào và giờ monotonic
+ * để đo khoảng cách giữa các sự kiện.
+ */
 void append_timestamp(LineBuffer& b) {
     timespec wall{};
     timespec mono{};
@@ -145,15 +181,17 @@ void append_timestamp(LineBuffer& b) {
              static_cast<long long>(mono.tv_sec), mono.tv_nsec / 1000000);
 }
 
+// Chọn tiền tố theo đầu ra.
 void append_prefix(LineBuffer& b, Level lv) {
-    if (g_state.journal) {
+    if (g_state.journal) {  // journald: <4>
         b.append("<%d>", static_cast<int>(lv));
         return;
     }
     append_timestamp(b);
-    b.append("%c ", level_letter(lv));
+    b.append("%c ", level_letter(lv));  // terminal: 2026-... [ 12.3] W
 }
 
+// Ghi toàn bộ buffer xuống fd
 void write_all(int fd, const char* p, std::size_t n) {
     while (n > 0) {
         const ssize_t w = ::write(fd, p, n);
@@ -168,6 +206,7 @@ void write_all(int fd, const char* p, std::size_t n) {
 
 } // namespace
 
+// Cấu hình logger lúc khởi động: phát hiện journald và đọc mức log từ biến môi trường 
 void init() {
     g_state.journal = stderr_is_journal();
 
@@ -212,6 +251,7 @@ bool parse_level(std::string_view name, Level& out) {
     return false;
 }
 
+// Dựng một dòng log hoàn chỉnh rồi ghi ra stderr bằng một lần write. 
 void write(Level lv, const char* component, const char* file, int line, const char* fmt, ...) {
     const int saved_errno = errno;
 
@@ -236,9 +276,9 @@ void write(Level lv, const char* component, const char* file, int line, const ch
     errno = saved_errno;
 }
 
-
-// Biến một chuỗi lấy từ bên ngoài thành một giá trị nằm gọn trong dấu ngoặc kép
-// để chuỗi đó không thể phá vỡ cấu trúc dòng log.
+/* Biến một chuỗi lấy từ bên ngoài thành một giá trị nằm gọn trong dấu ngoặc kép
+ * để chuỗi đó không thể phá vỡ cấu trúc dòng log.
+ */
 std::string quote(std::string_view s, std::size_t max_len) {
     const bool cut = s.size() > max_len;
     if (cut) s = s.substr(0, max_len);

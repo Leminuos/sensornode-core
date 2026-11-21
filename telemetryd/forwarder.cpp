@@ -27,13 +27,14 @@ Forwarder::Forwarder(EventLoop& loop, Storage& storage, MqttClient& mqtt, std::s
     : storage_(storage),
       mqtt_(mqtt),
       topic_(std::move(topic)),
-      acked_ts_(storage.forward_cursor()),
+      acked_ts_(storage.forward_cursor()), // đọc con trỏ đã lưu trong bảng forward_state
       sent_ts_(acked_ts_),
       save_timer_(loop, [this](std::uint64_t) { save(); }) {
     mqtt_.on_publish([this](int mid) { on_ack(mid); });
     save_timer_.start_periodic(kSavePeriod);
 }
 
+// Hàm được gọi sau mỗi lần một sample ghi vào DB thành công.
 void Forwarder::on_sample(std::int64_t ts_ms) {
     if (ts_ms <= sent_ts_) {
         SN_LOG_WARN("forward", "clock moved back cursor=%" PRId64 " ts=%" PRId64, sent_ts_, ts_ms);
@@ -48,6 +49,7 @@ void Forwarder::on_sample(std::int64_t ts_ms) {
     if (on_progress_) on_progress_();
 }
 
+// MQTT vừa kết nối thành công -> bắt đầu gửi những gì đang tồn đọng
 void Forwarder::on_connect() {
     pump();
 }

@@ -13,17 +13,20 @@ struct sqlite3_stmt;
 
 namespace sensornode {
 
-constexpr std::chrono::hours    kRawRetention{24 * 7};
-constexpr std::chrono::hours    kHourlyRetention{24 * 365};
-constexpr std::chrono::minutes  kMaintenanceInterval{60};
+constexpr std::chrono::hours    kRawRetention{24 * 7};       // giữ dữ liệu thô 7 ngày
+constexpr std::chrono::hours    kHourlyRetention{24 * 365};  // giữ dữ liệu theo giờ 1 năm
+constexpr std::chrono::minutes  kMaintenanceInterval{60};    // bảo trì mỗi 60 phút
 
 struct MaintenanceStats {
-    int hours_aggregated = 0;
-    int raw_purged       = 0;
-    int hourly_purged    = 0;
+    int hours_aggregated = 0;   // số giờ vừa được gộp
+    int raw_purged       = 0;   // số dòng đã xoá
+    int hourly_purged    = 0;   // số dòng theo giờ đã xoá
 };
 
-// Daemon là writer duy nhất, UI mở DB read-only để đọc lịch sử.
+/* Storage là lớp lưu trữ dữ liệu cảm biến của telemetryd
+ *
+ * Daemon là writer duy nhất, UI mở DB read-only để đọc lịch sử.
+ */
 class Storage {
 public:
     explicit Storage(const std::string& path);

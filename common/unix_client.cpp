@@ -38,24 +38,34 @@ void UnixClient::start() {
 }
 
 void UnixClient::stop() {
-    retry_timer_.stop();
-    drop();
-    in_.clear();
+    retry_timer_.stop(); // huỷ lịch reconnect, nếu đang chờ
+    drop();              // đóng socket
+    in_.clear();         // giải phóng buffer in
 }
 
+/* Gửi một line tới server. Hàm trả false nếu không gửi được
+ * (chưa kết nối, buffer đầy hoặc kết nối vừa đứt)
+ */
 bool UnixClient::send(std::string_view line) {
     if (fd_ < 0 || out_.size() + line.size() + 1 > kMaxOut) return false;
     out_.append(line);
     out_.push_back('\n');
-    if (!flush_out()) {
+    if (!flush_out()) { // socket lỗi (ví dụ: server die)
         lost();
         return false;
     }
+
+    // Nếu còn dữ liệu chưa gửi hết thì bật EPOLLOUT.
     update_events();
     return true;
 }
 
+/* Hàm này thử kết nối tới server.
+ * - Thành công thì đăng ký socket vào loop và trigger callback on_connect_
+ * - Thất bại thì hẹn 2 giây sau retry
+ */
 void UnixClient::try_connect() {
+    // Tạo địa chỉ
     sockaddr_un addr{};
     addr.sun_family = AF_UNIX;
     if (path_.size() >= sizeof(addr.sun_path)) {
@@ -64,22 +74,25 @@ void UnixClient::try_connect() {
     }
     std::memcpy(addr.sun_path, path_.c_str(), path_.size());
 
+    // Tạo socket và kết nối
     fd_ = ::socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd_ < 0 || ::connect(fd_, reinterpret_cast<const sockaddr*>(&addr), sizeof(addr)) != 0) {
-        if (!warned_) {
-            SN_LOG_INFO("ipc", "cannot connect, will retry: %s path=%s",
-                        log::errstr(errno).c_str(), path_.c_str());
+        if (!warned_) { // Chỉ log một lần
+            SN_LOG_INFO("ipc", "cannot connect, will retry: %s path=%s", log::errstr(errno).c_str(), path_.c_str());
             warned_ = true;
         }
+
         if (fd_ >= 0) ::close(fd_);
         fd_ = -1;
+
+        // hẹn timer retry sau 2 giây.
         retry_timer_.start_oneshot(kRetryDelay);
         return;
     }
 
-    warned_ = false;
+    warned_ = false;    // lần mất kết nối sau sẽ được log lại
     in_.clear();
-    out_.clear();
+    out_.clear();       // xoá dữ liệu cũ của kết nối trước
     events_ = EPOLLIN;
     loop_.add(fd_, events_, [this](std::uint32_t revents) { on_ready(revents); });
     SN_LOG_INFO("ipc", "connected path=%s", path_.c_str());
@@ -88,6 +101,7 @@ void UnixClient::try_connect() {
 
 void UnixClient::on_ready(std::uint32_t revents) {
     if (revents & EPOLLOUT) {
+        // gửi nốt phần còn lại trong buffer out
         if (!flush_out()) {
             lost();
             return;
@@ -97,12 +111,13 @@ void UnixClient::on_ready(std::uint32_t revents) {
     if (revents & (EPOLLIN | EPOLLHUP | EPOLLERR)) on_readable();
 }
 
+// Hàm này cố gẳng đẩy toàn bộ dữ liệu trong buffer out xuống socket
 bool UnixClient::flush_out() {
     while (!out_.empty()) {
         const ssize_t n = ::send(fd_, out_.data(), out_.size(), MSG_NOSIGNAL);
         if (n < 0) {
             if (errno == EINTR) continue;
-            return errno == EAGAIN || errno == EWOULDBLOCK;
+            return errno == EAGAIN || errno == EWOULDBLOCK; // buffer kernel đầy
         }
         out_.erase(0, static_cast<std::size_t>(n));
     }
@@ -111,12 +126,15 @@ bool UnixClient::flush_out() {
 
 void UnixClient::update_events() {
     if (fd_ < 0) return;
+    
+    // bật EPOLLOUT khi có dữ liệu chờ gửi trong buffer
     const std::uint32_t want = out_.empty() ? EPOLLIN : (EPOLLIN | EPOLLOUT);
-    if (want == events_) return;
+    if (want == events_) return; // không đổi thì không gọi syscall
     loop_.modify(fd_, want);
     events_ = want;
 }
 
+// Hàm này xử lý mất kết nối ngoài ý muốn
 void UnixClient::lost() {
     SN_LOG_INFO("ipc", "disconnected path=%s", path_.c_str());
     drop();
@@ -124,6 +142,7 @@ void UnixClient::lost() {
     if (on_disconnect_) on_disconnect_();
 }
 
+// Đọc dữ liệu từ server, cắt thành từng line và giao cho on_line_
 void UnixClient::on_readable() {
     if (fd_ < 0) return;
     char buf[4096];

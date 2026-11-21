@@ -43,13 +43,16 @@ constexpr const char* kSchemaV2 = R"sql(
     INSERT INTO forward_state (id, acked_ts) SELECT 1, COALESCE(MAX(ts), 0) FROM samples;
 )sql";
 
+// Ghi sample
 constexpr const char* kInsertSql =
     "INSERT INTO samples (ts, temp_c, humi_rh, lux) VALUES (?1, ?2, ?3, ?4)";
 
+// Giờ kế tiếp cần gộp: giờ gộp gần nhất + 1h
 constexpr const char* kLastHourSql = R"sql(
     SELECT COALESCE(MAX(hour_ts) + 3600000, 0) FROM samples_hourly
 )sql";
 
+// Gộp các giờ trong khoảng [?1, ?2)
 constexpr const char* kAggregateSql = R"sql(
     INSERT OR REPLACE INTO samples_hourly
         (hour_ts, n,
@@ -65,26 +68,32 @@ constexpr const char* kAggregateSql = R"sql(
     GROUP BY h
 )sql";
 
+// Xoá dữ liệu thô cũ
 constexpr const char* kPurgeRawSql = R"sql(
     DELETE FROM samples
     WHERE ts < ?1
 )sql";
 
+// Xoá dữ liệu theo giờ cũ
 constexpr const char* kPurgeHourlySql = R"sql(
     DELETE FROM samples_hourly
     WHERE hour_ts < ?1
 )sql";
 
+// Sample chờ gửi MQTT
 constexpr const char* kPendingSql = R"sql(
     SELECT ts, temp_c, humi_rh, lux FROM samples
     WHERE ts > ?1 AND ts <= ?2
     ORDER BY ts LIMIT ?3
 )sql";
 
+// Đọc con trỏ ack
 constexpr const char* kLoadCursorSql = "SELECT acked_ts FROM forward_state WHERE id = 1";
 
+// Ghi con trỏ ack
 constexpr const char* kSaveCursorSql = "UPDATE forward_state SET acked_ts = ?1 WHERE id = 1";
 
+// Đếm sample chưa gửi
 constexpr const char* kCountAfterSql = "SELECT COUNT(*) FROM samples WHERE ts > ?1";
 
 std::int64_t to_ms(std::chrono::hours h) {
@@ -119,6 +128,7 @@ Storage::Storage(const std::string& path) {
 
 Storage::~Storage() = default;
 
+// Ghi một sample vào bảng samles
 bool Storage::insert(const Sample& s) {
     sqlite3_stmt* st = insert_.get();
 
@@ -130,6 +140,9 @@ bool Storage::insert(const Sample& s) {
     return step_done(st);
 }
 
+/* Hàm gộp dữ liệu sample thô thành dữ liệu theo giờ vào bảng samples_hourly,
+ * xoá dữ liệu thô quá 7 ngày và xoá dữ liệu theo giờ quá 1 năm.
+ */
 bool Storage::maintenance(std::int64_t now_ms, MaintenanceStats& stats) {
     stats = MaintenanceStats{};
 
@@ -181,6 +194,9 @@ bool Storage::maintenance(std::int64_t now_ms, MaintenanceStats& stats) {
     return true;
 }
 
+/* Lấy các sample chưa gửi trong khoảng (after_ms, until_ms], theo thứ tự thời gian, tối đa limit dòng.
+ * Hàm dựng lại Sample từ dữ liệu trong DB để Forwarder publish.
+ */
 std::vector<Sample> Storage::pending(std::int64_t after_ms, std::int64_t until_ms, int limit) {
     sqlite3_stmt* st = pending_.get();
     sqlite3_bind_int64(st, 1, after_ms);
@@ -231,6 +247,7 @@ const char* Storage::errmsg() const {
     return last_error_.c_str();
 }
 
+// Mở file DB để đọc và ghi, tạo mới nếu chưa có.
 void Storage::open(const std::string& path) {
     sqlite3* raw = nullptr;
     const int rc = sqlite3_open_v2(path.c_str(), &raw,
@@ -243,6 +260,7 @@ void Storage::open(const std::string& path) {
     throw std::runtime_error(msg);
 }
 
+// Đặt các tuỳ chọn cho connection
 void Storage::configure() {
     sqlite3_extended_result_codes(db_.get(), 1);
     sqlite3_busy_timeout(db_.get(), 1000);
@@ -267,6 +285,7 @@ void Storage::configure() {
     }
 }
 
+// Đưa schema của DB lên phiên bản hiện tại
 void Storage::migrate() {
     int version = 0;
     {

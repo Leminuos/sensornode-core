@@ -33,21 +33,21 @@ public:
 
 private:
     struct Inflight {
-        int          mid;
-        std::int64_t ts_ms;
-        bool         acked;
+        int          mid;   // message id của libmosquitto
+        std::int64_t ts_ms; // ts của sample này
+        bool         acked; // đã nhận PUBACK chưa
     };
 
     void pump();
     void on_ack(int mid);
 
-    Storage&    storage_;
-    MqttClient& mqtt_;
-    std::string topic_;
+    Storage&    storage_;   // Tham chiếu tới DB
+    MqttClient& mqtt_;      // Tham chiếu tới MQTT client
+    std::string topic_;     // Topic để publish: sensornode/<node_id>/telemetry
 
-    std::int64_t acked_ts_;
-    std::int64_t sent_ts_;
-    std::int64_t latest_ts_ = 0;    // không gửi mẫu mới hơn mẫu vừa đo
+    std::int64_t acked_ts_; // broker đã ack tới đây
+    std::int64_t sent_ts_;  // đã publish sample tới đây
+    std::int64_t latest_ts_ = 0; // sample mới nhất vừa đo
     std::int64_t last_ack_ms_ = 0;
     bool         dirty_     = false;
 

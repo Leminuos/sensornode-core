@@ -41,12 +41,12 @@ private:
     void lost();
     void drop();
 
-    EventLoop&  loop_;
-    std::string path_;
-    int         fd_ = -1;
-    std::string in_;
-    std::string out_;
-    std::uint32_t events_ = 0;
+    EventLoop&  loop_;          // Tham chiếu tới event loop của daemon
+    std::string path_;          // Đường dẫn socket của server
+    int         fd_ = -1;       // Socket đang kết nối
+    std::string in_;            // Buffer nhận
+    std::string out_;           // buffer gửi
+    std::uint32_t events_ = 0;  // Các sự kiện đăng ký với epoll
     bool        warned_ = false;
     Timer       retry_timer_;
     LineHandler  on_line_;

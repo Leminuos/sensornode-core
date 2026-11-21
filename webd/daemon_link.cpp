@@ -27,8 +27,9 @@ DaemonLink::DaemonLink(EventLoop& loop, std::string name, std::string path)
     });
 }
 
+// Gửi một lệnh tới daemon và hẹn gọi handler khi có kết quả:  reply, timeout hoặc disconnect
 void DaemonLink::call(json cmd, Callback cb, std::chrono::milliseconds timeout) {
-    if (!up_) {
+    if (!up_) { // Daemon chưa sẵn sàng
         cb({false, nullptr, "unavailable"});
         return;
     }
@@ -42,6 +43,7 @@ void DaemonLink::call(json cmd, Callback cb, std::chrono::milliseconds timeout) 
     pending_[id] = {std::move(cb), monotonic_now() + timeout};
 }
 
+// Phân loại mỗi dòng nhận từ daemon
 void DaemonLink::on_line(const std::string& line) {
     json msg = json::parse(line, nullptr, false);
     if (msg.is_discarded() || !msg.is_object()) {
@@ -52,10 +54,12 @@ void DaemonLink::on_line(const std::string& line) {
     if (type == "reply") {
         const auto id = msg.find("id");
         if (id == msg.end() || !id->is_number_integer()) return;
+
         const auto it = pending_.find(id->get<std::int64_t>());
         if (it == pending_.end()) return;
         Callback cb = std::move(it->second.cb);
         pending_.erase(it);
+        
         if (pending_.empty()) sweep_timer_.stop();
         const bool ok = msg.value("ok", false);
         std::string error = ok ? std::string() : msg.value("error", "error");

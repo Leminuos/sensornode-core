@@ -33,23 +33,37 @@ MqttClient::MqttClient(EventLoop& loop, Options opts)
       misc_timer_(loop, [this](std::uint64_t) { on_misc_tick(); }),
       reconnect_timer_(loop, [this](std::uint64_t) { try_connect(); }) {
 
+    /* Hàm này đảm bảo chỉ khởi tạo một mosquitto duy nhất ở lần gọi đầu tiên
+     * và bị huỷ khi destructor.
+     */
     ensure_lib_init();
 
+    /* mosquitto_new tạo handle, tức đối tượng client của thư viện, với ba tham số:
+     * + id: tên client. Nếu để trống thì truyền nullptr để thư viện tự sinh tên ngẫu nhiên.
+     * + true: clean session, broker không lưu trạng thái cũ của client.
+     * + this: con trỏ userdata. Thư viện sẽ đưa con trỏ này cho mọi callback.
+     */
     const char* id = opts_.client_id.empty() ? nullptr : opts_.client_id.c_str();
     mosq_ = mosquitto_new(id, true, this);
     if (!mosq_) throw std::runtime_error("mosquitto_new failed");
 
+    /* Bốn dòng sau đăng ký callback cho bốn sự kiện:
+     * kết nối thành công, mất kết nối, có tin nhắn đến, tin đã gửi xong.
+     */
     mosquitto_connect_callback_set(mosq_, &MqttClient::handle_connect);
     mosquitto_disconnect_callback_set(mosq_, &MqttClient::handle_disconnect);
     mosquitto_message_callback_set(mosq_, &MqttClient::handle_message);
     mosquitto_publish_callback_set(mosq_, &MqttClient::handle_publish);
 
-    // Đăng ký Last Will với thư viện, gửi kèm packet CONNECT ở mỗi lần kết nối.
+    // Đăng ký Last Will với QoS 1 và retain
     if (!opts_.will_topic.empty()) {
         const int rc = mosquitto_will_set(mosq_, opts_.will_topic.c_str(),
                                           static_cast<int>(opts_.will_payload.size()),
                                           opts_.will_payload.data(), 1, true);
         if (rc != MOSQ_ERR_SUCCESS) {
+            /* Tự mosquitto_destroy trước khi throw, vì khi constructor ném exception
+             * thì destructor không được gọi và handle sẽ bị leak.
+             */
             mosquitto_destroy(mosq_);
             throw std::runtime_error(std::string("mosquitto_will_set: ") + mosquitto_strerror(rc));
         }
@@ -90,6 +104,7 @@ void MqttClient::stop() {
     connected_ = false;
 }
 
+// Đổi broker khi đang chạy
 void MqttClient::set_broker(const std::string& host, int port) {
     if (host == opts_.host && port == opts_.port) return;
     opts_.host = host;
@@ -103,7 +118,6 @@ void MqttClient::set_broker(const std::string& host, int port) {
     detach_socket();
     connected_ = false;
     if (was_connected && on_disconnect_) on_disconnect_("broker changed", std::chrono::seconds(0));
-    // connect_async đóng socket cũ của thư viện trước khi mở kết nối mới.
     try_connect();
 }
 
@@ -111,6 +125,9 @@ void MqttClient::set_broker(const std::string& host, int port) {
 bool MqttClient::publish(const std::string& topic, std::string_view payload, int qos, bool retain, int* mid) {
     if (!connected_) return false;
 
+    /* mid (message id) là tham số đầu ra. Thư viện ghi vào đó mã số của tin,
+     * sau này handle_publish báo lại đúng mã này khi tin gửi xong.
+     */
     const int rc = mosquitto_publish(mosq_, mid, topic.c_str(),
                                      static_cast<int>(payload.size()),
                                      payload.data(), qos, retain);
@@ -119,10 +136,17 @@ bool MqttClient::publish(const std::string& topic, std::string_view payload, int
     return rc == MOSQ_ERR_SUCCESS;
 }
 
+// Dăng ký topic kèm qos
 void MqttClient::subscribe(std::string topic, int qos) {
+
+    /* Chỉ lưu vào danh sách subscriptions_
+     * Việc subscribe thật diễn ra trong handle_connect, vì với clean session mỗi
+     * lần kết nối lại là broker quên hết và phải subscribe lại toàn bộ.
+     */
     subscriptions_.emplace_back(std::move(topic), qos);
 }
 
+// Gửi lại SUBSCRIBE khi đang kết nối, broker sẽ gửi lại retained message của topic.
 bool MqttClient::resubscribe(const std::string& topic, int qos) {
     if (!connected_) return false;
     const int rc = mosquitto_subscribe(mosq_, nullptr, topic.c_str(), qos);
@@ -134,23 +158,28 @@ bool MqttClient::resubscribe(const std::string& topic, int qos) {
     return true;
 }
 
-// Mở kết nối TCP non-blocking, CONNECT được gửi khi socket ghi được.
 void MqttClient::try_connect() {
     if (stopping_) return;
 
+    /* Lần đầu dùng connect_async kèm host và port.
+     * Các lần sau thư viện đã nhớ địa chỉ nên dùng reconnect_async.
+     */
     const int rc = host_set_
         ? mosquitto_reconnect_async(mosq_)
         : mosquitto_connect_async(mosq_, opts_.host.c_str(), opts_.port, opts_.keepalive);
 
+    // Cấu hình sai (host hoặc port vô nghĩa). Thử lại cũng vô ích nên ném exception.
     if (rc == MOSQ_ERR_INVAL) {
         throw std::invalid_argument("MqttClient: invalid host/port/keepalive");
     }
     host_set_ = true;
 
+    // Lỗi khác (mất mạng, DNS lỗi...): gọi schedule_reconnect để hẹn giờ thử lại.
     if (rc != MOSQ_ERR_SUCCESS) {
         schedule_reconnect(mosquitto_strerror(rc));
         return;
     }
+
     attach_socket();
 }
 
@@ -163,9 +192,9 @@ void MqttClient::attach_socket() {
     loop_.add(fd_, events_, [this](std::uint32_t ev) { on_socket_ready(ev); });
 }
 
-// Gỡ socket khỏi event loop, kernel đã tự gỡ nếu socket đã bị close.
+// Gỡ socket khỏi event loop
 void MqttClient::detach_socket() {
-    if (fd_ < 0) return;
+    if (fd_ < 0) return; // kernel có thể tự gỡ nếu socket đã bị close.
     loop_.remove(fd_);
     fd_     = -1;
     events_ = 0;
@@ -175,7 +204,15 @@ void MqttClient::detach_socket() {
 void MqttClient::update_events() {
     if (fd_ < 0) return;
 
-    // Luôn chờ đọc, chỉ chờ ghi khi thư viện còn packet chưa gửi hết
+    /* Socket ở đây là non-blocking. Khi thư viện muốn gửi một gói tin, có hai khả năng:
+     * + Kernel nhận hết dữ liệu ngay. Không còn gì phải làm.
+     * + Bộ đệm gửi của kernel đầy (mạng chậm, gói lớn) và chỉ ghi được một phần.
+     *   Phần còn lại nằm trong hàng đợi gửi của thư viện, chờ lúc socket ghi được tiếp.
+     * 
+     * Ở trường hợp thứ hai, chương trình cần epoll báo socket ghi được rồi (EPOLLOUT) để gửi nốt.
+     * Nhưng khi hàng đợi đã rỗng thì phải tắt EPOLLOUT đi vì socket rảnh gần như lúc nào cũng
+     * ghi được và epoll sẽ báo liên tục, làm chương trình loop vô ích.
+     */
     const std::uint32_t want = EPOLLIN | (mosquitto_want_write(mosq_) ? EPOLLOUT : 0u);
     if (want != events_) {
         loop_.modify(fd_, want);
@@ -194,6 +231,7 @@ void MqttClient::on_socket_ready(std::uint32_t revents) {
     update_events();
 }
 
+// Định kỳ gửi keepalive, báo cho broker biết client vẫn còn sống.
 void MqttClient::on_misc_tick() {
     if (fd_ < 0) return;
     mosquitto_loop_misc(mosq_);
@@ -202,15 +240,23 @@ void MqttClient::on_misc_tick() {
 
 void MqttClient::schedule_reconnect(const char* reason) {
     const auto delay = backoff_;
+
+    /* Mỗi lần thất bại thì thời gian chờ nhân đôi (ví dụ 1s, 2s, 4s, 8s...)
+     * nhưng không vượt max_backoff.
+     */
     backoff_ = std::min(backoff_ * 2, opts_.max_backoff);
     reconnect_timer_.start_oneshot(delay);
     if (on_disconnect_) on_disconnect_(reason, delay);
 }
 
 void MqttClient::handle_connect(mosquitto*, void* self, int rc) {
+
+    // self chính là con trỏ this đã truyền cho mosquitto_new.
     auto* c = static_cast<MqttClient*>(self);
 
+    // broker từ chối (sai mật khẩu, không có quyền...)
     if (rc != 0) {
+        // lưu mã lỗi vào connack_ để handle_disconnect báo đúng lý do.
         c->connack_ = rc;
         return;
     }
@@ -218,6 +264,7 @@ void MqttClient::handle_connect(mosquitto*, void* self, int rc) {
     c->connected_ = true;
     c->backoff_   = c->opts_.min_backoff;
 
+    // subscribe toàn bộ danh sách đã lưu
     for (const auto& [topic, qos] : c->subscriptions_) {
         const int src = mosquitto_subscribe(c->mosq_, nullptr, topic.c_str(), qos);
         if (src != MOSQ_ERR_SUCCESS) {
@@ -246,6 +293,10 @@ void MqttClient::handle_publish(mosquitto*, void* self, int mid) {
 void MqttClient::handle_disconnect(mosquitto*, void* self, int rc) {
     auto* c = static_cast<MqttClient*>(self);
 
+    /* Nếu trước đó broker từ chối kết nối thì lấy lý do từ chối.
+     * Nếu rc là thành công thì đây là ngắt chủ động, lý do là disconnected.
+     * Còn lại thì lấy thông báo lỗi mạng.
+     */
     const char* reason = c->connack_ != 0 ? mosquitto_connack_string(c->connack_)
                        : rc == MOSQ_ERR_SUCCESS ? "disconnected"
                        : mosquitto_strerror(rc);

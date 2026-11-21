@@ -11,23 +11,19 @@
 
 namespace sensornode::web {
 
-// Quét, kết nối, quên mạng Wi-Fi qua wpa_supplicant. Mỗi lúc chỉ một thao tác.
 class Wifi {
 public:
-    // error rỗng là thành công: "unavailable", "busy", "timeout", "auth_failed", "invalid_value".
     using Done   = std::function<void(const std::string& error, const nlohmann::json& result)>;
     using Status = std::function<void(const nlohmann::json& status)>;
 
     Wifi(EventLoop& loop, std::string ctrl_path, std::string local_dir);
 
-    void start() { wpa_.start(); }
+    void start() { wpa_.start(); } // kết nối tới wpa_supplicant
     bool available() const noexcept { return wpa_.up(); }
 
-    // {"ssid", "signal_dbm", "security", "connected"} hoặc null khi không hỏi được wpa_supplicant.
     void status(Status cb);
 
-    void scan(Done cb);                                                // result: {"networks": [...]}
-    // hidden: SSID do người dùng tự nhập, dò cả access point ẩn SSID.
+    void scan(Done cb);
     void connect(const std::string& ssid, const std::string& psk, bool hidden, Done cb);
     void forget(Done cb);
 
@@ -40,13 +36,13 @@ private:
     void select(int id, bool added);
     void restore_others(int id, bool added, const std::string& error);
 
-    WpaClient   wpa_;
-    Timer       wait_timer_;
-    bool        busy_ = false;
-    Done        done_;
+    WpaClient   wpa_;           // kênh nói chuyện với wpa_supplicant
+    Timer       wait_timer_;    // timeout cho wait_event
+    bool        busy_ = false;  // đang có scan/connect/forget
+    Done        done_;          // callback của thao tác đang chạy
     std::function<bool(const std::string&)>        wait_match_;
     std::function<void(const std::string& event)>  wait_cb_;
-    std::string current_ssid_;
+    std::string current_ssid_;  // SSID đang kết nối
 };
 
 } // namespace sensornode::web

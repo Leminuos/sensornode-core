@@ -13,6 +13,7 @@
 
 namespace sensornode::web {
 
+// DaemonLink là kênh RPC (gọi lệnh và chờ trả lời) từ webd tới một daemon.
 class DaemonLink {
 public:
     struct Result {
@@ -54,7 +55,7 @@ private:
     Timer        sweep_timer_;
     bool         up_      = false;
     std::int64_t next_id_ = 1;
-    std::map<std::int64_t, Pending> pending_;
+    std::map<std::int64_t, Pending> pending_; // Pending table
     MessageHandler on_message_;
     DownHandler    on_down_;
 };

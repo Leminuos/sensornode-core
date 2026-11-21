@@ -19,9 +19,10 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr auto kScanWait    = 10s;
-constexpr auto kConnectWait = 25s;
+constexpr auto kScanWait    = 10s; // chờ CTRL-EVENT-SCAN-RESULTS tối đa 10 s
+constexpr auto kConnectWait = 25s; // chờ kết nối tối đa 25 s
 
+// Hàm tách chuỗi theo ký tự phân cách
 std::vector<std::string> split(const std::string& s, char sep) {
     std::vector<std::string> out;
     std::string cur;
@@ -30,6 +31,12 @@ std::vector<std::string> split(const std::string& s, char sep) {
     return out;
 }
 
+/* Hàm parse reply mỗi dòng dạng key=value thành std::map
+ * Ví dụ:
+ *   wpa_state=COMPLETED -> kv["wpa_state"] = "COMPLETED"
+ *   ssid=HomeWifi       -> kv["ssid"]      = "HomeWifi"
+ *   id=0                -> kv["id"]        = "0"
+ */
 std::map<std::string, std::string> key_values(const std::string& text) {
     std::map<std::string, std::string> kv;
     for (const auto& line : split(text, '\n')) {
@@ -39,7 +46,12 @@ std::map<std::string, std::string> key_values(const std::string& text) {
     return kv;
 }
 
-// wpa_supplicant in SSID bằng printf_encode: \\, \", \e, \n, \r, \t, \xHH.
+/* Hàm chuyển SSID từ dạng escape của wpa_supplicant về chuỗi byte thật
+ * Ví dụ:
+ * + "Nha\x20Pei"  -> "Nha Pei"
+ * + "Caf\xc3\xa9" -> "Café"     (UTF-8)
+ * + "a\\b"        -> "a\b"
+ */
 std::string decode_ssid(const std::string& s) {
     std::string out;
     for (std::size_t i = 0; i < s.size(); ++i) {
@@ -65,6 +77,7 @@ std::string decode_ssid(const std::string& s) {
     return out;
 }
 
+// Hàm mã hoá SSID thành chuỗi hex. Ví dụ "Home" -> "486f6d65".
 std::string hex(const std::string& s) {
     std::string out;
     char buf[3];
@@ -75,7 +88,9 @@ std::string hex(const std::string& s) {
     return out;
 }
 
-// Cờ trong SCAN_RESULTS, vd "[WPA2-PSK-CCMP][ESS]". Trả về rỗng với mạng không hỗ trợ (WEP, EAP).
+/* Hàm trả chuỗi bảo mật từ cờ flags trong SCAN_RESULTS.
+ * Hàm trả về chuỗi rỗng cho mạng không hỗ trợ và mạng đó bị ẩn khỏi danh sách.
+ */
 std::string security_of(const std::string& flags) {
     const bool sae = flags.find("SAE") != std::string::npos;
     const bool psk = flags.find("PSK") != std::string::npos;
@@ -86,6 +101,9 @@ std::string security_of(const std::string& flags) {
     return "open";
 }
 
+/* Hàm trả chuỗi bảo mật thực sự được dùng của kết nối hiện tại,
+ * chuỗi này được lấy từ trường key_mgmt trong STATUS 
+ */
 std::string security_of_key_mgmt(const std::string& km) {
     if (km == "SAE") return "WPA3";
     if (km == "WPA2-PSK" || km == "WPA2-PSK-SHA256") return "WPA2";
@@ -94,11 +112,13 @@ std::string security_of_key_mgmt(const std::string& km) {
     return km;
 }
 
+// Hàm kiểm tra mật khẩu WPA theo chuẩn 802.11i
 bool valid_psk(const std::string& psk) {
     return psk.size() >= 8 && psk.size() <= 63 &&
            std::all_of(psk.begin(), psk.end(), [](unsigned char c) { return c >= 0x20 && c < 0x7f; });
 }
 
+// Hàm cho biết request có thành công không
 bool is_ok(bool ok, const std::string& text) {
     return ok && text.rfind("OK", 0) == 0;
 }
@@ -110,18 +130,21 @@ Wifi::Wifi(EventLoop& loop, std::string ctrl_path, std::string local_dir)
       wait_timer_(loop, [this](std::uint64_t) {
           auto cb = std::move(wait_cb_);
           stop_wait();
-          if (cb) cb("");
+          if (cb) cb(""); // timeout: gọi callback với sự kiện rỗng
       }) {
     wpa_.on_event([this](const std::string& ev) {
         SN_LOG_DEBUG("wpa", "event %s", ev.c_str());
         if (wait_match_ && wait_match_(ev)) {
             auto cb = std::move(wait_cb_);
             stop_wait();
-            cb(ev);
+            cb(ev); // gọi callback với sự kiện
         }
     });
 }
 
+/* Bắt đầu chờ sự kiện
+ * + match: hàm điều kiện nhận chuỗi sự kiện, trả true nếu đó là sự kiện cần.
+ */
 void Wifi::wait_event(std::function<bool(const std::string&)> match, std::chrono::milliseconds timeout,
                       std::function<void(const std::string&)> cb) {
     wait_match_ = std::move(match);
@@ -129,12 +152,14 @@ void Wifi::wait_event(std::function<bool(const std::string&)> match, std::chrono
     wait_timer_.start_oneshot(timeout);
 }
 
+// Huỷ chờ sự kiện
 void Wifi::stop_wait() {
     wait_timer_.stop();
     wait_match_ = nullptr;
     wait_cb_    = nullptr;
 }
 
+// Kết thúc thao tác hiện tại
 void Wifi::finish(const std::string& error, const json& result) {
     busy_ = false;
     auto done = std::move(done_);
@@ -142,6 +167,7 @@ void Wifi::finish(const std::string& error, const json& result) {
     if (done) done(error, result);
 }
 
+// Hàm lấy trạng thái WiFi hiện tại 
 void Wifi::status(Status cb) {
     wpa_.request("STATUS", [this, cb](bool ok, const std::string& text) {
         if (!ok) return cb(nullptr);
@@ -164,6 +190,7 @@ void Wifi::status(Status cb) {
     });
 }
 
+// Quét các mạng WiFi xung quanh và trả về danh sách mạng
 void Wifi::scan(Done cb) {
     if (busy_) return cb("busy", nullptr);
     if (!wpa_.up()) return cb("unavailable", nullptr);
@@ -181,16 +208,24 @@ void Wifi::scan(Done cb) {
     });
 }
 
+// Đọc và xử lý kết quả sau khi scan
 void Wifi::read_scan_results() {
+    /* Reply của SCAN_RESULTS có dạng:
+     *  bssid / frequency / signal level / flags / ssid
+     *  aa:bb:cc:dd:ee:01   2437    -48 [WPA2-PSK-CCMP][ESS]    HomeWifi
+     *  aa:bb:cc:dd:ee:02   5180    -60 [WPA2-PSK-CCMP][ESS]    HomeWifi
+     *  11:22:33:44:55:66   2412    -75 [ESS]   CafeFree
+     *  77:88:99:aa:bb:cc   2462    -70 [WPA2-EAP-CCMP][ESS]    Corp
+     */
     wpa_.request("SCAN_RESULTS", [this](bool ok, const std::string& text) {
         if (!ok) return finish("unavailable", nullptr);
         std::map<std::string, json> best;
         const auto lines = split(text, '\n');
-        for (std::size_t i = 1; i < lines.size(); ++i) {     // dòng đầu là tiêu đề
+        for (std::size_t i = 1; i < lines.size(); ++i) {    // bỏ dòng tiêu đề
             const auto f = split(lines[i], '\t');
-            if (f.size() < 5 || f[4].empty()) continue;      // SSID ẩn
+            if (f.size() < 5 || f[4].empty()) continue;     // SSID ẩn
             const std::string sec = security_of(f[3]);
-            if (sec.empty()) continue;
+            if (sec.empty()) continue;                      // WEP/EAP: không hỗ trợ
             const std::string ssid = decode_ssid(f[4]);
             const int signal = std::atoi(f[2].c_str());
             auto it = best.find(ssid);
@@ -208,6 +243,13 @@ void Wifi::read_scan_results() {
     });
 }
 
+/* Kết nối mạng mới, lưu cấu hình. 
+ * + ssid: tên mạng, dạng chuỗi byte thật (chưa escape)
+ * + psk rỗng là mạng mở
+ * + hidden: true khi người dùng tự gõ SSID. Khi đó wpa_supplicant
+ *   sẽ gửi probe có SSID để tìm cả AP ẩn.
+ * cb: callback kết thúc.
+ */ 
 void Wifi::connect(const std::string& ssid, const std::string& psk, bool hidden, Done cb) {
     if (ssid.empty() || ssid.size() > 32 || (!psk.empty() && !valid_psk(psk))) return cb("invalid_value", nullptr);
     if (busy_) return cb("busy", nullptr);
@@ -216,7 +258,11 @@ void Wifi::connect(const std::string& ssid, const std::string& psk, bool hidden,
     done_ = std::move(cb);
     SN_LOG_NOTICE("wpa", "connect requested ssid=%s", log::quote(ssid).c_str());
 
-    // Dùng lại network trùng SSID trong cấu hình, không có thì thêm mới.
+    /* Reply của LIST_NETWORKS:
+     *   network id / ssid / bssid / flags
+     *   0    HomeWifi    any	[CURRENT]
+     *   1    Office      any	[DISABLED]
+     */
     wpa_.request("LIST_NETWORKS", [this, ssid, psk, hidden](bool ok, const std::string& text) {
         if (!ok) return finish("unavailable", nullptr);
         int existing = -1;
@@ -245,6 +291,8 @@ void Wifi::connect(const std::string& ssid, const std::string& psk, bool hidden,
                 });
             }
         };
+
+        // Nếu SSID đã có trong cấu hình thì dùng lại id đó để cập nhật mật khẩu, thay vì tạo bản trùng.
         if (existing >= 0) return configure(existing, false);
         wpa_.request("ADD_NETWORK", [this, configure](bool ok2, const std::string& t) {
             if (!ok2 || t.empty() || !std::isdigit(static_cast<unsigned char>(t.front()))) {
@@ -255,6 +303,7 @@ void Wifi::connect(const std::string& ssid, const std::string& psk, bool hidden,
     });
 }
 
+// Chọn mạng và chờ kết nối
 void Wifi::select(int id, bool added) {
     wpa_.request("SELECT_NETWORK " + std::to_string(id), [this, id, added](bool ok, const std::string& t) {
         if (!is_ok(ok, t)) return restore_others(id, added, ok ? "invalid_value" : "unavailable");
@@ -279,7 +328,7 @@ void Wifi::select(int id, bool added) {
     });
 }
 
-// Kết nối không được: bỏ network vừa thêm, bật lại các network cũ để thiết bị nối lại mạng trước.
+// Connect thất bại, khôi phục về trạng thái trước đó
 void Wifi::restore_others(int id, bool added, const std::string& error) {
     SN_LOG_WARN("wpa", "connect failed: %s id=%d", error.c_str(), id);
     if (added) wpa_.request("REMOVE_NETWORK " + std::to_string(id), [](bool, const std::string&) {});
@@ -287,6 +336,7 @@ void Wifi::restore_others(int id, bool added, const std::string& error) {
     wpa_.request("REASSOCIATE", [this, error](bool, const std::string&) { finish(error, nullptr); });
 }
 
+// Quên mạng đang kết nối
 void Wifi::forget(Done cb) {
     if (busy_) return cb("busy", nullptr);
     if (!wpa_.up()) return cb("unavailable", nullptr);

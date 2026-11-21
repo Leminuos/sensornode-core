@@ -19,8 +19,8 @@ public:
     void drain(const std::function<void(int signo)>& handler);
 
 private:
-    sigset_t mask_;
-    int fd_;
+    sigset_t mask_; // các signal đã block và được signalfd theo dõi
+    int fd_;        // signalfd
 };
 
 } // namespace sensornode

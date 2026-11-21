@@ -1,3 +1,10 @@
+/* Thư viện libmicrohttpd:
+ * libmicrohttpd là một HTTP server nhẹ để nhúng vào ứng dụng.
+ *
+ * SSE (Server Sent Events):
+ * SSE là cách server đẩy dữ liệu liên tục xuống client qua một kết nối HTTP luôn mở. 
+ */
+
 #include "webd/http_server.h"
 
 #include "common/event_loop.h"
@@ -69,9 +76,9 @@ struct HttpServer::SseClient {
     HttpServer*     server;
     SseId           id;
     MHD_Connection* conn;
-    std::string     pending;
-    bool suspended = false;
-    bool overflow  = false;
+    std::string     pending;    // sự kiện chờ gửi
+    bool suspended = false;     // connection đang suspend vì hết dữ liệu
+    bool overflow  = false;     // client quá chậm, sẽ bị đóng
 };
 
 std::string Request::arg(const std::string& key, const std::string& fallback) const {
@@ -101,12 +108,29 @@ void Reply::error(int status, const char* code) {
 }
 
 struct HttpServer::Callbacks {
+    /* Callback MHD gọi cho mọi giai đoạn của mọi request
+     * 
+     *  cls          : con trỏ user đăng ký lúc khởi động. Ở đây là this của HttpServer
+     *  conn         : Connection
+     *  url          : path
+     *  method       : "GET", "POST"…
+     *  version      : "HTTP/1.1"
+     *  upload       : Con trỏ tới đoạn body vừa nhận
+     *  upload_size  : Độ dài body. Đặt về 0 để báo đã xử lý đoạn body, nếu không đặt thì
+     *                 MHD hiểu là chưa xử lý và gọi lại với cùng dữ liệu. 
+     *  con_cls      : Ô nhớ riêng của request
+     * 
+     * Giá trị trả về: MHD_YES để tiếp tục, MHD_NO để đóng connection vì có lỗi.
+     * 
+     */
     static MHD_Result access(void* cls, MHD_Connection* conn, const char* url, const char* method,
                              const char* /*version*/, const char* upload, std::size_t* upload_size,
                              void** con_cls) {
+        /* Giai đoạn 1: lần gọi đầu, nhận header */
         auto* self = static_cast<HttpServer*>(cls);
         auto* ctx  = static_cast<Context*>(*con_cls);
         if (!ctx) {
+            // Tạo Context và gắn vào request.
             ctx = new Context;
             *con_cls = ctx;
             const auto up = self->uploads_.find(url);
@@ -115,17 +139,21 @@ struct HttpServer::Callbacks {
             }
             return MHD_YES;
         }
+
+        /* Giai đoạn 2: nhận từng đoạn body */
         if (*upload_size > 0) {
             if (ctx->sink) {
                 if (!ctx->sink_failed && !ctx->sink->write(upload, *upload_size)) ctx->sink_failed = true;
             } else if (ctx->body.size() + *upload_size > self->opts_.max_body) {
-                ctx->too_big = true;
+                ctx->too_big = true; // Nếu vượt 64 KB, chỉ đánh dấu và ngừng gom
             } else {
                 ctx->body.append(upload, *upload_size);
             }
             *upload_size = 0;
             return MHD_YES;
         }
+
+        /* Giai đoạn 3: nhận đủ body, xử lý route và trả lời */
         if (ctx->reply && ctx->reply->ready && !ctx->reply->sent) {
             ctx->reply->sent = true;
             const auto& r = *ctx->reply;
@@ -155,9 +183,12 @@ struct HttpServer::Callbacks {
                 return MHD_YES;
             }, &req.query);
 
+        // Body quá lớn: 413 Payload Too Large.
         if (ctx->too_big) {
             return self->queue(conn, 413, to_body({{"error", "bad_request"}}), "application/json") ? MHD_YES : MHD_NO;
         }
+        
+        // Mở SSE
         if (req.method == "GET" && req.path == self->sse_path_ && self->sse_open_) {
             return self->open_sse(conn) ? MHD_YES : MHD_NO;
         }
@@ -170,15 +201,16 @@ struct HttpServer::Callbacks {
             return self->queue(conn, 404, to_body({{"error", "not_found"}}), "application/json") ? MHD_YES : MHD_NO;
         }
 
+        // Route match thì gọi handler
         auto st    = std::make_shared<Reply::State>();
         st->server = self;
         st->conn   = conn;
         ctx->reply = st;
-        it->second(req, Reply(st));
+        it->second(req, Reply(st)); // chạy handler
         return wait_or_queue(self, conn, st);
     }
 
-    // Handler chưa trả lời (đang chờ daemon) thì tạm dừng connection, Reply::send() sẽ resume.
+    // Sau khi handler chạy, gửi ngay nếu đã có response, hoặc suspend connection để chờ. Đây
     static MHD_Result wait_or_queue(HttpServer* self, MHD_Connection* conn, const std::shared_ptr<Reply::State>& st) {
         if (st->ready) {
             st->sent = true;
@@ -212,6 +244,7 @@ struct HttpServer::Callbacks {
         return self->queue(conn, st->status, st->body, st->content_type);
     }
 
+    // MHD gọi hàm này mỗi khi một request kết thúc, dù là thành công, lỗi, timeout hay client tự ngắt.
     static void completed(void* cls, MHD_Connection*, void** con_cls, MHD_RequestTerminationCode) {
         auto* self = static_cast<HttpServer*>(cls);
         auto* ctx  = static_cast<Context*>(*con_cls);
@@ -227,7 +260,7 @@ struct HttpServer::Callbacks {
         *con_cls = nullptr;
     }
 
-    // Không có dữ liệu thì tự suspend, sse_send() resume khi có event mới.
+    // MHD gọi hàm này mỗi khi socket gửi được thêm dữ liệu. 
     static ssize_t sse_read(void* cls, std::uint64_t, char* buf, std::size_t max) {
         auto* c = static_cast<SseClient*>(cls);
         if (c->overflow) return MHD_CONTENT_READER_END_WITH_ERROR;
@@ -242,6 +275,7 @@ struct HttpServer::Callbacks {
         return static_cast<ssize_t>(n);
     }
 
+    // MHD gọi khi luồng SSE kết thúc (trình duyệt đóng tab, lỗi mạng, overflow).
     static void sse_free(void* cls) {
         auto* c = static_cast<SseClient*>(cls);
         SN_LOG_DEBUG("http", "sse closed id=%llu", static_cast<unsigned long long>(c->id));
@@ -252,6 +286,8 @@ struct HttpServer::Callbacks {
 
 HttpServer::HttpServer(EventLoop& loop, Options opts)
     : loop_(loop), opts_(std::move(opts)), timer_(loop, [this](std::uint64_t) { run(); }) {
+    
+    // Tạo địa chỉ IPv4 để bind
     sockaddr_in addr{};
     addr.sin_family = AF_INET;
     addr.sin_port   = htons(static_cast<std::uint16_t>(opts_.port));
@@ -259,9 +295,10 @@ HttpServer::HttpServer(EventLoop& loop, Options opts)
         throw std::runtime_error("invalid bind address " + opts_.bind);
     }
 
+    // Khởi tạo daemon ở chế độ external epoll. Lúc này, MHD dùng một epoll fd riêng để quản lý các socket của nó.
     daemon_ = MHD_start_daemon(MHD_USE_EPOLL | MHD_ALLOW_SUSPEND_RESUME | MHD_USE_ERROR_LOG,
                                static_cast<std::uint16_t>(opts_.port), nullptr, nullptr,
-                               &Callbacks::access, this,
+                               &Callbacks::access, this,  // Access handler và con trỏ user
                                MHD_OPTION_NOTIFY_COMPLETED, &Callbacks::completed, this,
                                MHD_OPTION_SOCK_ADDR, reinterpret_cast<sockaddr*>(&addr),
                                MHD_OPTION_CONNECTION_LIMIT, opts_.max_connections,
@@ -269,11 +306,16 @@ HttpServer::HttpServer(EventLoop& loop, Options opts)
                                MHD_OPTION_END);
     if (!daemon_) throw std::runtime_error("cannot start HTTP server on " + opts_.bind + ":" + std::to_string(opts_.port));
 
+    /* Đọc thông tin của daemon. Với MHD_DAEMON_INFO_EPOLL_FD, nó trả epoll fd nội bộ.
+     * Trả về nullptr nếu MHD được build không có epoll.
+     */
     const MHD_DaemonInfo* info = MHD_get_daemon_info(daemon_, MHD_DAEMON_INFO_EPOLL_FD);
     if (!info) {
         MHD_stop_daemon(daemon_);
         throw std::runtime_error("libmicrohttpd has no epoll support");
     }
+
+    // Đăng ký epoll fd của MHD vào EventLoop
     epoll_fd_ = info->epoll_fd;
     loop_.add(epoll_fd_, EPOLLIN, [this](std::uint32_t) { run(); });
     run();
@@ -330,6 +372,7 @@ void HttpServer::sse_send(SseId id, std::string_view event, std::string_view dat
     }
 }
 
+// Gửi một sự kiện cho mọi client. 
 void HttpServer::sse_broadcast(std::string_view event, std::string_view data) {
     std::vector<SseId> ids;
     ids.reserve(sse_.size());
@@ -337,10 +380,10 @@ void HttpServer::sse_broadcast(std::string_view event, std::string_view data) {
     for (const SseId id : ids) sse_send(id, event, data);
 }
 
+// Mở một luồng SSE cho trình duyệt vừa gọi GET /api/events
 bool HttpServer::open_sse(MHD_Connection* conn) {
     auto* c = new SseClient{this, next_sse_++, conn, {}};
-    MHD_Response* r = MHD_create_response_from_callback(MHD_SIZE_UNKNOWN, 4096, &Callbacks::sse_read, c,
-                                                        &Callbacks::sse_free);
+    MHD_Response* r = MHD_create_response_from_callback(MHD_SIZE_UNKNOWN, 4096, &Callbacks::sse_read, c, &Callbacks::sse_free);
     if (!r) {
         delete c;
         return false;
@@ -355,6 +398,7 @@ bool HttpServer::open_sse(MHD_Connection* conn) {
     return ok;
 }
 
+// Trả file của giao diện web (HTML/JS/CSS) từ static_dir và chặn truy cập ra ngoài thư mục đó.
 bool HttpServer::serve_static(MHD_Connection* conn, const Request& req) {
     std::string path = req.path == "/" ? "/index.html" : req.path;
     if (opts_.static_dir.empty() || path.find("..") != std::string::npos || path.find('\0') != std::string::npos) {
@@ -379,6 +423,7 @@ bool HttpServer::serve_static(MHD_Connection* conn, const Request& req) {
     return ok;
 }
 
+// Helper gửi một response nằm trong bộ nhớ (JSON hoặc text)
 bool HttpServer::queue(MHD_Connection* conn, int status, const std::string& body, const char* content_type) {
     MHD_Response* r = MHD_create_response_from_buffer(body.size(), const_cast<char*>(body.data()),
                                                       MHD_RESPMEM_MUST_COPY);
@@ -391,6 +436,7 @@ bool HttpServer::queue(MHD_Connection* conn, int status, const std::string& body
 }
 
 void HttpServer::run() {
+    // Ở chế độ external, ứng dụng phải gọi hàm này mỗi khi epoll fd báo sự kiện.
     MHD_run(daemon_);
 
     MHD_UNSIGNED_LONG_LONG ms = 0;

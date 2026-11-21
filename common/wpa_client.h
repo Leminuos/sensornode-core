@@ -12,16 +12,19 @@ namespace sensornode {
 
 class EventLoop;
 
-// Client cho control interface của wpa_supplicant (Unix datagram socket, xem wpa_cli).
-// Một socket gửi lệnh tuần tự, một socket ATTACH để nhận event "CTRL-EVENT-...".
+/* WpaClient giúp daemon điều khiển WiFi bằng cách nói chuyện với wpa_supplicant,
+ * chương trình quản lý kết nối WiFi trên Linux.
+ *
+ * Nó làm việc mà wpa_cli vẫn làm, nhưng bất đồng bộ và chạy trong EventLoop của daemon.
+ */
 class WpaClient {
 public:
-    // ok là false khi không gửi được hoặc quá thời gian, text là phản hồi nguyên văn.
     using ReplyHandler = std::function<void(bool ok, const std::string& text)>;
     using EventHandler = std::function<void(const std::string& event)>;
 
-    // ctrl_path: socket của interface, vd /run/wpa_supplicant/wlan0.
-    // local_dir: nơi tạo socket phía client, process phải ghi được.
+    /* ctrl_path: socket của interface, vd /run/wpa_supplicant/wlan0.
+     * local_dir: thư mục để client tạo socket của riêng mình
+     */
     WpaClient(EventLoop& loop, std::string ctrl_path, std::string local_dir = "/tmp");
     ~WpaClient();
 
@@ -52,15 +55,15 @@ private:
     void on_event_readable();
 
     EventLoop&  loop_;
-    std::string ctrl_path_;
-    std::string local_dir_;
-    int         cmd_fd_ = -1;
-    int         ev_fd_  = -1;
-    std::string cmd_local_;
-    std::string ev_local_;
-    bool        busy_   = false;
+    std::string ctrl_path_;         // Socket của wpa_supplicant, ví dụ /run/wpa_supplicant/wlan0
+    std::string local_dir_;         // Thư mục để client tạo file socket riêng
+    int         cmd_fd_ = -1;       // Socket lệnh
+    int         ev_fd_  = -1;       // Socket sự kiện
+    std::string cmd_local_;         // Đường dẫn file socket lệnh
+    std::string ev_local_;          // đường dẫn file socket sự kiện
+    bool        busy_   = false;    // Cờ báo đang có lệnh đã gửi và đang trờ reply
     bool        warned_ = false;
-    std::deque<Pending> queue_;
+    std::deque<Pending> queue_;     // Hàng đợi lệnh
     Timer       retry_timer_;
     Timer       timeout_timer_;
     Timer       ping_timer_;

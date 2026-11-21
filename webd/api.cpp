@@ -22,16 +22,16 @@ namespace {
 
 using namespace std::chrono_literals;
 
-constexpr auto         kPollPeriod     = 5s;
-constexpr auto         kPingPeriod     = 5s;
-constexpr auto         kIntervalWait   = 3s;
-constexpr std::int64_t kHistoryTtlMs   = 15000;
-constexpr std::size_t  kMaxLogEntries  = 100;
-constexpr std::int64_t kMaxUpload      = 128LL * 1024 * 1024;
-constexpr std::int64_t kUploadReserve  = 8LL * 1024 * 1024;   // chừa chỗ cho DB và journal trên /data
-constexpr std::size_t  kSwuHead        = 64 * 1024;
+constexpr auto         kPollPeriod     = 5s;      // đọc mạng/giờ
+constexpr auto         kPingPeriod     = 5s;      // SSE ping
+constexpr auto         kIntervalWait   = 3s;      // chờ telemetryd đổi chu kỳ
+constexpr std::int64_t kHistoryTtlMs   = 15000;   // cache lịch sử
+constexpr std::size_t  kMaxLogEntries  = 100;     // tối đa 100 dòng log
+constexpr std::int64_t kMaxUpload      = 128LL * 1024 * 1024;  // file .swu tối đa 128 MB
+constexpr std::int64_t kUploadReserve  = 8LL * 1024 * 1024;    // 8 MB cho DB và journal
+constexpr std::size_t  kSwuHead        = 64 * 1024;            // 64 KB đầu file để đọc version
 
-// Tên key ở settingsd và tên key trong API web.
+// Bảng translate tên setting giữa settingsd và web
 const std::pair<const char*, const char*> kSettingKeys[] = {
     {"brightness",       "brightness"},
     {"auto_mode",        "auto_mode"},
@@ -56,6 +56,10 @@ const char* core_key(const std::string& web) {
     return nullptr;
 }
 
+/* Translate thời gian tự giảm sáng màn hình
+ * + Core lưu số phút dạng 0, 1, 5, 15
+ * + web dùng chuỗi "off", "1m", "5m", "15m"
+ */
 json dim_to_web(const json& minutes) {
     if (!minutes.is_number_integer()) return nullptr;
     const int m = minutes.get<int>();
@@ -70,6 +74,7 @@ json dim_to_core(const json& v) {
     return nullptr;
 }
 
+// Transalte chuỗi lỗi của daemon thành HTTP status thống nhất
 bool busy_error(const std::string& e) {
     return e == "busy" || e == "reboot pending" || e == "trial boot" || e == "already rebooting" ||
            e == "no update installed";
@@ -82,28 +87,52 @@ void reply_daemon_error(Reply& reply, const DaemonLink::Result& r) {
     else                                                 reply.error(400, "bad_request");
 }
 
-// .swu là cpio "newc", entry đầu là sw-description chứa version.
+/* Đọc version firmware từ phần đầu của file .swu được upload.
+ *
+ * File .swu là một archive cpio định dạng"newc". Entry đầu tiên bắt buộc
+ * phải là sw_description, file này là file mô tả chứa version firmware.
+ * 
+ * Mỗi entry cpio newc bắt đầu bằng header 110 byte ASCII:
+ *
+ *      offset  độ dài  trường
+ *      0       6       magic 070701
+ *      6       8       ino
+ *      14      8       mode
+ *      ...
+ *      54      8       filesize      <- kích thước dữ liệu
+ *      ...
+ *      94      8       namesize
+ *      102     8       check
+ *      110     ...     tên file (padding tới bội số của 4)
+ *              ...     dữ liệu file
+ */
 std::string swu_version(const std::string& head) {
-    if (head.size() < 110 || head.compare(0, 6, "070701") != 0) return {};
+    if (head.size() < 110 || head.compare(0, 6, "070701") != 0) return {}; // không phải cpio newc
+    
     const auto hex = [&](std::size_t off) { return std::strtoul(head.substr(off, 8).c_str(), nullptr, 16); };
+    
     const std::size_t size = hex(54), namesize = hex(94);
     if (namesize < 1 || head.compare(110, namesize - 1, "sw-description") != 0) return {};
     const std::size_t off = (110 + namesize + 3) / 4 * 4;
+
     if (off >= head.size()) return {};
     const std::string desc = head.substr(off, size);
+
     const auto key = desc.find("version");
-    if (key == std::string::npos) return "?";
+    if (key == std::string::npos) return "?";   // không tìm thấy
     const auto q1 = desc.find('"', key);
     const auto q2 = q1 == std::string::npos ? q1 : desc.find('"', q1 + 1);
     if (q2 == std::string::npos) return "?";
     return desc.substr(q1 + 1, q2 - q1 - 1);
 }
 
+// Kiểm tra version có hợp lệ không trước khi gửi cho otad.
 bool valid_version(const std::string& v) {
     if (v.empty() || v.size() > 64 || !std::isdigit(static_cast<unsigned char>(v.front()))) return false;
     return std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isalnum(c) || std::strchr(".+_~-", c); });
 }
 
+// Phân loại nguồn log để lọc trên web
 const char* source_of(const json& entry) {
     const std::string unit = entry.value("_SYSTEMD_UNIT", "");
     if (unit.find("otad") != std::string::npos) return "ota";
@@ -156,14 +185,13 @@ Api::Api(EventLoop& loop, HttpServer& http, History& history, Daemons daemons, O
     routes();
 }
 
+// Bắt đầu kết nối với daemon và bật các timer định kỳ.
 void Api::start() {
     for (DaemonLink* l : {&d_.telemetry, &d_.settings, &d_.ota, &d_.power}) l->start();
     if (network_["wifi"].is_object()) d_.wifi.start();
     poll_timer_.start_periodic(kPollPeriod);
     ping_timer_.start_periodic(kPingPeriod);
 }
-
-/* ---------- Trạng thái ---------- */
 
 json Api::web_settings() const {
     if (!settings_.is_object()) return nullptr;
@@ -206,6 +234,7 @@ json Api::ota_event() const {
     return {{"ota", web_ota()}, {"system", system_}, {"rollback", web_rollback()}};
 }
 
+// Snapshot toàn bộ trạng thái
 json Api::state() const {
     return {
         {"now",       wall_ms()},
@@ -222,16 +251,15 @@ json Api::state() const {
     };
 }
 
+// Gửi một sự kiện SSE tới mọi trình duyệt đang mở.
 void Api::emit(const char* event, const json& data) {
-    if (http_.sse_count() == 0) return;
+    if (http_.sse_count() == 0) return; // không ai nghe thì không cần dump JSON
     http_.sse_broadcast(event, data.dump(-1, ' ', false, json::error_handler_t::replace));
 }
 
 void Api::emit_state() {
     emit("state", state());
 }
-
-/* ---------- Message từ daemon ---------- */
 
 void Api::on_telemetry(const json& msg) {
     const std::string type = msg.value("type", "");
@@ -280,13 +308,18 @@ bool Api::update_sensors(const json& sample) {
     const std::int64_t ts = sample.value("ts", std::int64_t{0});
     for (const auto& [id, column] : kSensors) {
         json& s = sensors_[id];
+
+        // Mỗi cảm biến được đại diện bởi một cột trong sample
         const bool ok = sample.contains(column) && !sample[column].is_null();
         json error = nullptr;
+
+        // Cảm biến lỗi thì telemetryd ghi null vào cột đó và thêm mục vào errors.
         if (sample.contains("errors")) {
             for (const auto& e : sample["errors"]) {
                 if (e.value("sensor", "") == id) error = e.value("error", json());
             }
         }
+
         if (s["ok"] != ok || s["error"] != error) changed = true;
         s["ok"]    = ok;
         s["error"] = error;
@@ -352,6 +385,7 @@ void Api::refresh_system() {
     });
 }
 
+// Mỗi 5 s đọc trạng thái mạng và giờ. 
 void Api::poll_system() {
     json net = read_network(opts_.paths);
     // Tên mạng, tín hiệu, bảo mật chỉ wpa_supplicant biết.
@@ -374,8 +408,7 @@ void Api::poll_system() {
     }
 }
 
-/* ---------- Route ---------- */
-
+// Đăng ký mọi endpoint HTTP với HttpServer
 void Api::routes() {
     http_.sse("/api/events", [this](HttpServer::SseId id) {
         http_.sse_send(id, "state", state().dump(-1, ' ', false, json::error_handler_t::replace));
@@ -514,6 +547,7 @@ void Api::put_settings(const Request& req, Reply reply) {
     }, kIntervalWait);
 }
 
+// Đưa settings về mặc định, rồi báo telemetryd áp dụng chu kỳ đo mặc định ngay.
 void Api::reset_settings(Reply reply) {
     d_.settings.call({{"cmd", "reset"}, {"source", "web"}}, [this, reply](const DaemonLink::Result& r) mutable {
         if (!r.ok) {
@@ -564,8 +598,6 @@ void Api::wifi_reply(Reply reply, const std::string& error, const json& result) 
     else                              reply.error(400, "invalid_value");
 }
 
-/* ---------- Máy chủ MQTT ---------- */
-
 namespace {
 
 bool parse_broker(const std::string& body, std::string& host, int& port) {
@@ -611,8 +643,6 @@ void Api::test_mqtt(const Request& req, Reply reply) {
         reply.error(504, "timeout");
     }, 10s);
 }
-
-/* ---------- Cài từ file ---------- */
 
 std::unique_ptr<UploadSink> Api::open_upload(const Request& req, Reply& reply) {
     const std::string st = ota_.is_object() ? ota_.value("state", "") : std::string();
@@ -728,8 +758,6 @@ void Api::export_rows(const Request& req, Reply reply) {
     if (!body) return reply.error(503, "daemon_unavailable");
     reply.send(200, std::move(*body), "application/json");
 }
-
-/* ---------- Nhật ký lỗi ---------- */
 
 void Api::logs(const Request& req, Reply reply) {
     if (opts_.build != "dev") return reply.error(404, "not_found");

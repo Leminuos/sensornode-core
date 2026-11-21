@@ -20,7 +20,7 @@ using namespace std::chrono_literals;
 
 constexpr auto        kRetryDelay  = 5s;
 constexpr auto        kPingPeriod  = 10s;
-constexpr std::size_t kMaxDatagram = 8192;
+constexpr std::size_t kMaxDatagram = 8192;  // buffer nhận một gói
 
 bool fill_addr(sockaddr_un& addr, const std::string& path) {
     addr = {};
@@ -49,6 +49,7 @@ WpaClient::WpaClient(EventLoop& loop, std::string ctrl_path, std::string local_d
       }) {}
 
 WpaClient::~WpaClient() {
+    // đóng hai socket và xoá file của chúng. 
     close_socket(cmd_fd_, cmd_local_);
     close_socket(ev_fd_, ev_local_);
 }
@@ -57,15 +58,22 @@ void WpaClient::start() {
     try_open();
 }
 
+// Hàm tạo một datagram socket sẵn sàng nói chuyện với wpa_supplicant
 int WpaClient::open_socket(std::string& local) {
     static std::atomic<unsigned> counter{0};
     local = local_dir_ + "/sn_wpa_" + std::to_string(getpid()) + "_" + std::to_string(counter++);
 
+    /* self: địa chỉ của chính client, nơi nhận reply.
+     * peer: địa chỉ control interface của wpa_supplicant.
+     */
     sockaddr_un self{}, peer{};
     if (!fill_addr(self, local) || !fill_addr(peer, ctrl_path_)) return -1;
 
+    // Tạo file socket
     const int fd = ::socket(AF_UNIX, SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (fd < 0) return -1;
+
+    // Xoá file trùng tên (nếu còn sót lại)
     ::unlink(local.c_str());
     if (::bind(fd, reinterpret_cast<const sockaddr*>(&self), sizeof(self)) != 0 ||
         ::connect(fd, reinterpret_cast<const sockaddr*>(&peer), sizeof(peer)) != 0) {
@@ -78,17 +86,24 @@ int WpaClient::open_socket(std::string& local) {
     return fd;
 }
 
+// Đóng socket và xoá file của nó
 void WpaClient::close_socket(int& fd, std::string& local) {
     if (fd >= 0) {
-        loop_.remove(fd);
+        loop_.remove(fd); // gỡ khỏi epoll
         ::close(fd);
         fd = -1;
     }
-    if (!local.empty()) ::unlink(local.c_str());
+    if (!local.empty()) ::unlink(local.c_str()); // xoá file socket của client
     local.clear();
 }
 
+// Thiết lập kết nối tới wpa_supplicant
 void WpaClient::try_open() {
+
+    /* Mở 2 socket. Ví dụ:
+     * + /run/sensornode/sn_wpa_812_0 (lệnh)
+     * + /run/sensornode/sn_wpa_812_1 (sự kiện).
+     */
     cmd_fd_ = open_socket(cmd_local_);
     if (cmd_fd_ >= 0) ev_fd_ = open_socket(ev_local_);
     if (cmd_fd_ < 0 || ev_fd_ < 0) {
@@ -105,17 +120,20 @@ void WpaClient::try_open() {
     warned_ = false;
     loop_.add(cmd_fd_, EPOLLIN, [this](std::uint32_t) { on_cmd_readable(); });
     loop_.add(ev_fd_, EPOLLIN, [this](std::uint32_t) { on_event_readable(); });
+    
+    // gửi ATTACH để nhận sự kiện,
     if (::send(ev_fd_, "ATTACH", 6, 0) < 0) {
         lost("attach failed");
         return;
     }
-    ping_timer_.start_periodic(kPingPeriod);
+    ping_timer_.start_periodic(kPingPeriod); // PING mỗi 10 s
     SN_LOG_INFO("wpa", "connected path=%s", ctrl_path_.c_str());
-    send_next();
+    send_next();    // gửi các lệnh đang chờ, nếu có
 }
 
+// Xử lý mất liên lạc với wpa_supplicant
 void WpaClient::lost(const char* why) {
-    if (cmd_fd_ < 0 && ev_fd_ < 0) return;
+    if (cmd_fd_ < 0 && ev_fd_ < 0) return;  // đã xử lý, tránh làm 2 lần
     SN_LOG_WARN("wpa", "control socket lost: %s", why);
     ping_timer_.stop();
     timeout_timer_.stop();
@@ -128,6 +146,7 @@ void WpaClient::lost(const char* why) {
     retry_timer_.start_oneshot(kRetryDelay);
 }
 
+// Hàm này gửi lệnh cmd tới wpa_supplicant và khi có kết quả thì gọi reply handler
 void WpaClient::request(std::string cmd, ReplyHandler cb, std::chrono::milliseconds timeout) {
     if (!up()) {
         cb(false, "unavailable");
@@ -137,17 +156,23 @@ void WpaClient::request(std::string cmd, ReplyHandler cb, std::chrono::milliseco
     send_next();
 }
 
+// Gửi các request trong hàng đợi tới socket lệnh
 void WpaClient::send_next() {
-    if (busy_ || queue_.empty() || !up()) return;
+    if (busy_ || queue_.empty() || !up()) return; // đang chờ reply, hàng rỗng hoặc chưa kết nối
     const Pending& p = queue_.front();
     if (::send(cmd_fd_, p.cmd.data(), p.cmd.size(), 0) < 0) {
         lost(std::strerror(errno));
         return;
     }
     busy_ = true;
+
+    /* Bật hẹn giờ, nếu đến timeout mà không nhận được reply
+     * thì chủ động kết thúc lệnh.
+     */
     timeout_timer_.start_oneshot(p.timeout);
 }
 
+// Kết thúc lệnh đang chờ
 void WpaClient::finish(bool ok, const std::string& text) {
     timeout_timer_.stop();
     busy_ = false;
@@ -158,6 +183,7 @@ void WpaClient::finish(bool ok, const std::string& text) {
     send_next();
 }
 
+// Nhận reply trên socket lệnh
 void WpaClient::on_cmd_readable() {
     char buf[kMaxDatagram];
     const ssize_t n = ::recv(cmd_fd_, buf, sizeof(buf), 0);
@@ -169,6 +195,7 @@ void WpaClient::on_cmd_readable() {
     finish(true, std::string(buf, static_cast<std::size_t>(n)));
 }
 
+// Nhận sự kiện mà wpa_supplicant đẩy về
 void WpaClient::on_event_readable() {
     char buf[kMaxDatagram];
     const ssize_t n = ::recv(ev_fd_, buf, sizeof(buf), 0);

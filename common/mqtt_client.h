@@ -53,14 +53,9 @@ public:
     void stop();
 
     bool publish(const std::string& topic, std::string_view payload, int qos, bool retain, int* mid = nullptr);
-
-    // Gọi trước start(), được subscribe lại sau mỗi lần kết nối vì session không được giữ.
     void subscribe(std::string topic, int qos);
-
-    // Gửi lại SUBSCRIBE khi đang kết nối, broker sẽ gửi lại retained message của topic.
     bool resubscribe(const std::string& topic, int qos);
 
-    // Đổi broker khi đang chạy: bỏ kết nối cũ, broker cũ tự publish Last Will.
     void set_broker(const std::string& host, int port);
 
     bool connected() const noexcept { return connected_; }
@@ -83,7 +78,7 @@ private:
 
     EventLoop& loop_;
     Options    opts_;
-    mosquitto* mosq_ = nullptr;
+    mosquitto* mosq_ = nullptr;     // Con trỏ handler
 
     int           fd_     = -1;
     std::uint32_t events_ = 0;
@@ -93,7 +88,7 @@ private:
     bool connected_ = false;
     bool host_set_  = false;
     int  connack_   = 0;
-    std::chrono::seconds backoff_;
+    std::chrono::seconds backoff_;  // Thời gian chờ trước khi kết nối lại
 
     Timer misc_timer_;
     Timer reconnect_timer_;

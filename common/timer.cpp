@@ -1,3 +1,8 @@
+/* Linux có cơ chế timerfd: một bộ hẹn giờ của kernel được biểu diễn dưới dạng file descriptor.
+ * + Khi hết giờ, fd có thể đọc (readable), nên epoll có thể theo dõi nó và trigger sự kiện.
+ * + Đọc fd sẽ nhận về một số nguyên 8 byte, là số lần hết giờ kể từ lần đọc trước.
+ */
+
 #include "common/timer.h"
 #include "common/event_loop.h"
  
@@ -17,6 +22,7 @@ namespace {
         throw std::system_error(errno, std::generic_category(), what);
     }
 
+    // Hàm chuyển đổi khoảng thời gian kiểu C++ (std::chrono) sang kiểu C mà kernel dùng
     timespec to_timespec(std::chrono::nanoseconds d) {
         if (d.count() < 0) {
             throw std::invalid_argument("Timer: negative duration");
@@ -33,10 +39,17 @@ namespace {
 
 Timer::Timer(EventLoop& loop, Callback cb)
     : loop_(loop), cb_(std::move(cb)) {
+
+    /* Khởi tạo timer với 3 flag:
+     * + CLOCK_MONOTONIC: dùng đồng hồ monotonic. Nếu giờ hệ thống bị chỉnh, timer không bị ảnh hưởng.
+     * + TFD_NONBLOCK: đọc khi chưa timeout sẽ trả về ngay với lỗi EAGAIN thay vì đứng chờ.
+     * + TFD_CLOEXEC: fd tự đóng trong các tiến trình con được spawn
+     */
     fd_ = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK | TFD_CLOEXEC);
     if (fd_ < 0) throw_errno("timerfd_create");
 
     try {
+        // Đăng ký fd với event loop: khi timer timeout thì gọi on_readable().
         loop_.add(fd_, EPOLLIN, [this](std::uint32_t) { on_readable(); });
     } catch (...) {
         close(fd_);
@@ -67,10 +80,15 @@ void Timer::stop() {
 }
 
 void Timer::arm(std::chrono::nanoseconds first, std::chrono::nanoseconds interval) {
+    /* itimerspec là cấu trúc cấu hình của kernel:
+     * + it_value: thời điểm timeout lần đầu
+     * + it_interval: chu kỳ lặp.
+     */
     itimerspec spec{};
     spec.it_value    = to_timespec(first);
     spec.it_interval = to_timespec(interval);
 
+    // Apply cấu hình vào timer
     if (timerfd_settime(fd_, 0, &spec, nullptr) < 0) {
         throw_errno("timerfd_settime");
     }
@@ -80,11 +98,10 @@ void Timer::on_readable() {
     std::uint64_t expirations = 0;
 
     for (;;) {
-
         const ssize_t r = read(fd_, &expirations, sizeof expirations);
         if (r < 0) {
-            if (errno == EINTR) continue;
-            if (errno == EAGAIN) return;
+            if (errno == EINTR) continue;   // bị signal ngắt, thử lại
+            if (errno == EAGAIN) return;    // không có gì để đọc.
             throw_errno("read(timerfd)");
         }
 

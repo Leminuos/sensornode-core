@@ -33,6 +33,7 @@ SignalFd::SignalFd(std::initializer_list<int> signals) {
     }
 }
 
+// Đọc các signal đang chờ và gọi handler cho từng cái
 void SignalFd::drain(const std::function<void(int signo)>& handler) {
     for (;;) {
         signalfd_siginfo info{};

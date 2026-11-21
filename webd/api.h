@@ -30,10 +30,10 @@ struct Daemons {
 class Api {
 public:
     struct Options {
-        SysPaths    paths;
-        std::string build;                      // "dev" hoặc "product"
-        std::string journalctl = "journalctl";
-        std::string upload_dir = "/var/lib/sensornode-ota/upload";
+        SysPaths    paths;  // Đường dẫn sysfs/procfs để đọc thông tin hệ thống (interface mạng, nhiệt độ CPU…)
+        std::string build;  // dev hoặc product
+        std::string journalctl = "journalctl"; // Đường dẫn chương trình journalctl
+        std::string upload_dir = "/var/lib/sensornode-ota/upload";  // Nơi lưu file .swu upload
     };
 
     Api(EventLoop& loop, HttpServer& http, History& history, Daemons daemons, Options opts);
@@ -85,25 +85,26 @@ private:
     Options     opts_;
 
     Json device_;
-    std::int64_t interval_ms_ = 0;
-    Json latest_   = nullptr;
-    Json sensors_;
-    Json mqtt_     = nullptr;
+    std::int64_t interval_ms_ = 0;  // Chu kỳ đọc cảm biến
+    Json latest_   = nullptr;       // Sample mới nhất
+    Json sensors_;                  // Trạng thái từng cảm biến
+    Json mqtt_     = nullptr;       // Trạng thái MQTT, broker, số sample đang chờ gửi
     Json settings_ = nullptr;
-    Json ota_      = nullptr;
-    Json system_   = nullptr;
-    Json network_  = nullptr;
-    Json time_     = nullptr;
+    Json ota_      = nullptr;       // Trạng thái OTA
+    Json system_   = nullptr;       // Slot A/B đang chạy, ustate của U-Boot…
+    Json network_  = nullptr;       // Ethernet/WiFi, IP, SSID,...
+    Json time_     = nullptr;       // Giờ, đồng bộ NTP chưa
 
+    // cache kết quả lịch sử theo từng khoảng thời gian ("24h", "7d"…)
     std::map<std::string, std::pair<std::int64_t, Json>> history_cache_;
-    bool uploading_ = false;
+    bool uploading_ = false; // đang nhận file OTA, để chỉ cho phép một upload mỗi lúc.
 
     std::unique_ptr<Process> journal_;
     std::vector<Json>        journal_entries_;
     std::vector<std::pair<std::string, Reply>> journal_waiters_;
 
-    Timer poll_timer_;
-    Timer ping_timer_;
+    Timer poll_timer_;  // Timer đọc mạng và giờ mỗi 5s
+    Timer ping_timer_;  // Timer gửi SSE ping mỗi 5 s.
 };
 
 } // namespace sensornode::web

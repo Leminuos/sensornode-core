@@ -49,7 +49,6 @@ private:
     std::shared_ptr<State> st_;
 };
 
-// Nhận body lớn theo từng phần thay vì giữ trong bộ nhớ.
 struct UploadSink {
     std::function<bool(const char* data, std::size_t size)> write;    // false thì bỏ phần còn lại
     std::function<void(Reply)> finish;                                // đã nhận đủ body
@@ -59,18 +58,17 @@ struct UploadSink {
 class HttpServer {
 public:
     struct Options {
-        std::string bind            = "0.0.0.0";
+        std::string bind            = "0.0.0.0";    // Địa chỉ IPv4 
         int         port            = 80;
-        std::string static_dir;
-        std::size_t max_body        = 64 * 1024;
-        std::size_t max_sse_pending = 256 * 1024;
-        unsigned    max_connections = 32;
+        std::string static_dir;                     // Thư mục chứa file của sensornode-web
+        std::size_t max_body        = 64 * 1024;    // Body tối đa của request thường
+        std::size_t max_sse_pending = 256 * 1024;   // Dữ liệu SSE chờ gửi tối đa cho mỗi trình duyệt
+        unsigned    max_connections = 32;           // Số connection đồng thời tối đa
     };
 
     using Handler  = std::function<void(const Request&, Reply)>;
     using SseId    = std::uint64_t;
     using SseOpen  = std::function<void(SseId)>;
-    // Gọi khi nhận header. Từ chối thì trả lời qua reply và trả về nullptr.
     using UploadOpen = std::function<std::unique_ptr<UploadSink>(const Request&, Reply&)>;
 
     HttpServer(EventLoop& loop, Options opts);

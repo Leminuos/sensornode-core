@@ -25,11 +25,11 @@ public:
     using ClientId = std::uint64_t;
 
     struct Options {
-        std::string path;
-        mode_t      mode            = 0660;
-        std::size_t max_clients     = 16;
-        std::size_t max_line        = 4096;
-        std::size_t max_pending_out = 64 * 1024;
+        std::string path;                       // đường dẫn file socket
+        mode_t      mode            = 0660;     // quyền file socket: rw cho owner và group
+        std::size_t max_clients     = 16;       // số client cùng lúc tối đa
+        std::size_t max_line        = 4096;     // độ dài tối đa một dòng nhận được
+        std::size_t max_pending_out = 64 * 1024;// dữ liệu tối đa chờ gửi của mỗi client
     };
 
     using ConnectHandler    = std::function<bool(ClientId, const PeerCred&)>;
@@ -57,9 +57,9 @@ private:
     struct Client {
         int           fd;
         PeerCred      cred;
-        std::string   in;                   // dữ liệu đã nhận, chưa đủ một dòng
+        std::string   in;                   // dữ liệu đã nhận nhưng chưa thành dòng hoàn chỉnh
         std::string   out;                  // dữ liệu chờ gửi
-        std::uint32_t events      = 0;      // sự kiện đang đăng ký với epoll
+        std::uint32_t events      = 0;      // các sự kiện đang đăng ký với epoll
         bool          peer_closed = false;  // client đã shutdown chiều gửi
     };
 
