@@ -160,11 +160,11 @@ void Wifi::stop_wait() {
 }
 
 // Kết thúc thao tác hiện tại
-void Wifi::finish(const std::string& error, const json& result) {
+void Wifi::finish(const json& result, WebError error) {
     busy_ = false;
     auto done = std::move(done_);
     done_ = nullptr;
-    if (done) done(error, result);
+    if (done) done(result, error);
 }
 
 // Hàm lấy trạng thái WiFi hiện tại 
@@ -192,12 +192,12 @@ void Wifi::status(Status cb) {
 
 // Quét các mạng WiFi xung quanh và trả về danh sách mạng
 void Wifi::scan(Done cb) {
-    if (busy_) return cb("busy", nullptr);
-    if (!wpa_.up()) return cb("unavailable", nullptr);
+    if (busy_) return cb(nullptr, WebError::busy);
+    if (!wpa_.up()) return cb(nullptr, WebError::unavailable);
     busy_ = true;
     done_ = std::move(cb);
     wpa_.request("SCAN", [this](bool ok, const std::string& text) {
-        if (!ok) return finish("unavailable", nullptr);
+        if (!ok) return finish(nullptr, WebError::unavailable);
         // FAIL-BUSY: đang có lượt quét khác, chờ kết quả của lượt đó.
         if (text.rfind("OK", 0) != 0 && text.rfind("FAIL-BUSY", 0) != 0) {
             SN_LOG_WARN("wpa", "scan refused: %s", text.c_str());
@@ -218,7 +218,7 @@ void Wifi::read_scan_results() {
      *  77:88:99:aa:bb:cc   2462    -70 [WPA2-EAP-CCMP][ESS]    Corp
      */
     wpa_.request("SCAN_RESULTS", [this](bool ok, const std::string& text) {
-        if (!ok) return finish("unavailable", nullptr);
+        if (!ok) return finish(nullptr, WebError::unavailable);
         std::map<std::string, json> best;
         const auto lines = split(text, '\n');
         for (std::size_t i = 1; i < lines.size(); ++i) {    // bỏ dòng tiêu đề
@@ -239,7 +239,7 @@ void Wifi::read_scan_results() {
         std::sort(nets.begin(), nets.end(), [](const json& a, const json& b) {
             return a["signal_dbm"].get<int>() > b["signal_dbm"].get<int>();
         });
-        finish("", {{"networks", std::move(nets)}});
+        finish({{"networks", std::move(nets)}});
     });
 }
 
@@ -251,9 +251,11 @@ void Wifi::read_scan_results() {
  * cb: callback kết thúc.
  */ 
 void Wifi::connect(const std::string& ssid, const std::string& psk, bool hidden, Done cb) {
-    if (ssid.empty() || ssid.size() > 32 || (!psk.empty() && !valid_psk(psk))) return cb("invalid_value", nullptr);
-    if (busy_) return cb("busy", nullptr);
-    if (!wpa_.up()) return cb("unavailable", nullptr);
+    if (ssid.empty() || ssid.size() > 32 || (!psk.empty() && !valid_psk(psk))) {
+        return cb(nullptr, WebError::invalid_value);
+    }
+    if (busy_) return cb(nullptr, WebError::busy);
+    if (!wpa_.up()) return cb(nullptr, WebError::unavailable);
     busy_ = true;
     done_ = std::move(cb);
     SN_LOG_NOTICE("wpa", "connect requested ssid=%s", log::quote(ssid).c_str());
@@ -264,7 +266,7 @@ void Wifi::connect(const std::string& ssid, const std::string& psk, bool hidden,
      *   1    Office      any	[DISABLED]
      */
     wpa_.request("LIST_NETWORKS", [this, ssid, psk, hidden](bool ok, const std::string& text) {
-        if (!ok) return finish("unavailable", nullptr);
+        if (!ok) return finish(nullptr, WebError::unavailable);
         int existing = -1;
         const auto lines = split(text, '\n');
         for (std::size_t i = 1; i < lines.size(); ++i) {
@@ -286,7 +288,7 @@ void Wifi::connect(const std::string& ssid, const std::string& psk, bool hidden,
                 wpa_.request(c, [this, id, added, remaining, failed](bool ok2, const std::string& t) {
                     if (!is_ok(ok2, t)) *failed = true;
                     if (--*remaining > 0) return;
-                    if (*failed) return restore_others(id, added, "invalid_value");
+                    if (*failed) return restore_others(id, added, WebError::invalid_value);
                     select(id, added);
                 });
             }
@@ -296,7 +298,7 @@ void Wifi::connect(const std::string& ssid, const std::string& psk, bool hidden,
         if (existing >= 0) return configure(existing, false);
         wpa_.request("ADD_NETWORK", [this, configure](bool ok2, const std::string& t) {
             if (!ok2 || t.empty() || !std::isdigit(static_cast<unsigned char>(t.front()))) {
-                return finish(ok2 ? "invalid_value" : "unavailable", nullptr);
+                return finish(nullptr, ok2 ? WebError::invalid_value : WebError::unavailable);
             }
             configure(std::atoi(t.c_str()), true);
         });
@@ -306,7 +308,7 @@ void Wifi::connect(const std::string& ssid, const std::string& psk, bool hidden,
 // Chọn mạng và chờ kết nối
 void Wifi::select(int id, bool added) {
     wpa_.request("SELECT_NETWORK " + std::to_string(id), [this, id, added](bool ok, const std::string& t) {
-        if (!is_ok(ok, t)) return restore_others(id, added, ok ? "invalid_value" : "unavailable");
+        if (!is_ok(ok, t)) return restore_others(id, added, ok ? WebError::invalid_value : WebError::unavailable);
         wait_event([](const std::string& ev) {
                        return ev.rfind("CTRL-EVENT-CONNECTED", 0) == 0 ||
                               (ev.rfind("CTRL-EVENT-SSID-TEMP-DISABLED", 0) == 0 &&
@@ -319,38 +321,38 @@ void Wifi::select(int id, bool added) {
                 wpa_.request("ENABLE_NETWORK all", [](bool, const std::string&) {});
                 wpa_.request("SAVE_CONFIG", [this](bool ok2, const std::string& t2) {
                     if (!is_ok(ok2, t2)) SN_LOG_WARN("wpa", "save config failed: %s", t2.c_str());
-                    finish("");
+                    finish();
                 });
                 return;
             }
-            restore_others(id, added, ev.empty() ? "timeout" : "auth_failed");
+            restore_others(id, added, ev.empty() ? WebError::timeout : WebError::auth_failed);
         });
     });
 }
 
 // Connect thất bại, khôi phục về trạng thái trước đó
-void Wifi::restore_others(int id, bool added, const std::string& error) {
-    SN_LOG_WARN("wpa", "connect failed: %s id=%d", error.c_str(), id);
+void Wifi::restore_others(int id, bool added, WebError error) {
+    SN_LOG_WARN("wpa", "connect failed: %s id=%d", error_name(error), id);
     if (added) wpa_.request("REMOVE_NETWORK " + std::to_string(id), [](bool, const std::string&) {});
     wpa_.request("ENABLE_NETWORK all", [](bool, const std::string&) {});
-    wpa_.request("REASSOCIATE", [this, error](bool, const std::string&) { finish(error, nullptr); });
+    wpa_.request("REASSOCIATE", [this, error](bool, const std::string&) { finish(nullptr, error); });
 }
 
 // Quên mạng đang kết nối
 void Wifi::forget(Done cb) {
-    if (busy_) return cb("busy", nullptr);
-    if (!wpa_.up()) return cb("unavailable", nullptr);
+    if (busy_) return cb(nullptr, WebError::busy);
+    if (!wpa_.up()) return cb(nullptr, WebError::unavailable);
     busy_ = true;
     done_ = std::move(cb);
     wpa_.request("STATUS", [this](bool ok, const std::string& text) {
-        if (!ok) return finish("unavailable", nullptr);
+        if (!ok) return finish(nullptr, WebError::unavailable);
         const auto kv = key_values(text);
-        if (!kv.count("id")) return finish("");
+        if (!kv.count("id")) return finish();
         SN_LOG_NOTICE("wpa", "forget id=%s ssid=%s", kv.at("id").c_str(),
                       kv.count("ssid") ? log::quote(kv.at("ssid")).c_str() : "?");
         wpa_.request("REMOVE_NETWORK " + kv.at("id"), [this](bool ok2, const std::string& t) {
-            if (!is_ok(ok2, t)) return finish(ok2 ? "invalid_value" : "unavailable", nullptr);
-            wpa_.request("SAVE_CONFIG", [this](bool, const std::string&) { finish(""); });
+            if (!is_ok(ok2, t)) return finish(nullptr, ok2 ? WebError::invalid_value : WebError::unavailable);
+            wpa_.request("SAVE_CONFIG", [this](bool, const std::string&) { finish(); });
         });
     });
 }

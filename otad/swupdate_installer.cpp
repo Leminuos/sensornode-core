@@ -18,12 +18,13 @@ public:
         proc_.on_exit([this](const Process::ExitStatus& st) { handle_exit(st); });
     }
 
-    bool start(const std::string& url, std::string& err) override {
+    bool start(const std::string& url) override {
+        error_.clear();
         last_error_.clear();
         try {
             proc_.start({tool_, url});
         } catch (const std::exception& e) {
-            err = e.what();
+            error_ = e.what();
             return false;
         }
         SN_LOG_INFO("swupdate", "spawned pid=%d tool=%s", static_cast<int>(proc_.pid()), tool_.c_str());

@@ -22,7 +22,7 @@ DaemonLink::DaemonLink(EventLoop& loop, std::string name, std::string path)
     client_.on_disconnect([this]() {
         const bool was_up = up_;
         up_ = false;
-        fail_all("unavailable");
+        fail_all(WebError::unavailable);
         if (was_up && on_down_) on_down_();
     });
 }
@@ -30,13 +30,13 @@ DaemonLink::DaemonLink(EventLoop& loop, std::string name, std::string path)
 // Gửi một lệnh tới daemon và hẹn gọi handler khi có kết quả:  reply, timeout hoặc disconnect
 void DaemonLink::call(json cmd, Callback cb, std::chrono::milliseconds timeout) {
     if (!up_) { // Daemon chưa sẵn sàng
-        cb({false, nullptr, "unavailable"});
+        cb({WebError::unavailable, nullptr, {}});
         return;
     }
     const std::int64_t id = next_id_++;
     cmd["id"] = id;
     if (!client_.send(cmd.dump())) {
-        cb({false, nullptr, "unavailable"});
+        cb({WebError::unavailable, nullptr, {}});
         return;
     }
     if (pending_.empty()) sweep_timer_.start_periodic(kSweepPeriod);
@@ -61,9 +61,12 @@ void DaemonLink::on_line(const std::string& line) {
         pending_.erase(it);
         
         if (pending_.empty()) sweep_timer_.stop();
-        const bool ok = msg.value("ok", false);
-        std::string error = ok ? std::string() : msg.value("error", "error");
-        cb({ok, std::move(msg), std::move(error)});
+        if (msg.value("ok", false)) {
+            cb({WebError::none, std::move(msg), {}});
+        } else {
+            std::string code = msg.value("error", "error");
+            cb({WebError::rejected, std::move(msg), std::move(code)});
+        }
         return;
     }
     if (type == "hello") up_ = true;
@@ -80,16 +83,16 @@ void DaemonLink::sweep() {
         SN_LOG_WARN("ipc", "%s did not reply in time id=%lld", name_.c_str(), static_cast<long long>(it->first));
         Callback cb = std::move(it->second.cb);
         it = pending_.erase(it);
-        cb({false, nullptr, "timeout"});
+        cb({WebError::timeout, nullptr, {}});
     }
     if (pending_.empty()) sweep_timer_.stop();
 }
 
-void DaemonLink::fail_all(const char* error) {
+void DaemonLink::fail_all(WebError error) {
     auto pending = std::move(pending_);
     pending_.clear();
     sweep_timer_.stop();
-    for (auto& [id, p] : pending) p.cb({false, nullptr, error});
+    for (auto& [id, p] : pending) p.cb({error, nullptr, {}});
 }
 
 } // namespace sensornode::web

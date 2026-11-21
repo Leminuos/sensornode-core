@@ -14,9 +14,8 @@ void RollbackMarker::record(const std::string& version) {
 
     std::error_code ec;
     std::filesystem::create_directories(std::filesystem::path(path_).parent_path(), ec);
-    std::string err;
-    if (!write_file_atomic(path_, version + "\n", err)) {
-        SN_LOG_ERR("ota", "cannot record pending version: %s path=%s", err.c_str(), path_.c_str());
+    if (const int rc = write_file_atomic(path_, version + "\n")) {
+        SN_LOG_ERR("ota", "cannot record pending version: %s path=%s", log::errstr(rc).c_str(), path_.c_str());
     }
 }
 

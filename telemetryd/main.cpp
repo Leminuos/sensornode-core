@@ -361,18 +361,20 @@ int main(int argc, char *argv[]) {
         nlohmann::json probe_reply;
         bool probe_active = false;
         sensornode::Timer probe_cleanup(loop, [&](std::uint64_t) { probe.reset(); });
-        const auto finish_probe = [&](const char* error) {
+        using sensornode::telemetry::TelemetryError;
+        const auto finish_probe = [&](const char* detail, TelemetryError err) {
             if (!probe_active) return;
             probe_active = false;
-            SN_LOG_INFO("mqtt", "test finished: %s", error ? error : "ok");
-            server.send(probe_client, sensornode::make_mqtt_test_reply(std::move(probe_reply), error));
+            const char* result = err == TelemetryError::none ? "ok" : detail ? detail : error_name(err);
+            SN_LOG_INFO("mqtt", "test finished: %s", result);
+            server.send(probe_client, sensornode::make_mqtt_test_reply(std::move(probe_reply), detail, err));
             // Không huỷ client ngay trong callback của chính nó.
             probe_cleanup.start_oneshot(std::chrono::nanoseconds(1));
         };
-        sensornode::Timer probe_timeout(loop, [&](std::uint64_t) { finish_probe("timeout"); });
+        sensornode::Timer probe_timeout(loop, [&](std::uint64_t) { finish_probe(nullptr, TelemetryError::timeout); });
         start_mqtt_test = [&](sensornode::UnixServer::ClientId id, sensornode::MqttTestRequest req) {
             if (probe_active || probe) {
-                server.send(id, sensornode::make_mqtt_test_reply(std::move(req.reply), "busy"));
+                server.send(id, sensornode::make_mqtt_test_reply(std::move(req.reply), nullptr, TelemetryError::busy));
                 return;
             }
             SN_LOG_INFO("mqtt", "test requested host=%s port=%d", req.host.c_str(), req.port);
@@ -385,12 +387,14 @@ int main(int argc, char *argv[]) {
             popts.client_id = "telemetryd-" + cfg.node_id + "-test";
             try {
                 probe = std::make_unique<sensornode::MqttClient>(loop, popts);
-                probe->on_connect([&]() { finish_probe(nullptr); });
-                probe->on_disconnect([&](const char* reason, std::chrono::seconds) { finish_probe(reason); });
+                probe->on_connect([&]() { finish_probe(nullptr, TelemetryError::none); });
+                probe->on_disconnect([&](const char* reason, std::chrono::seconds) {
+                    finish_probe(reason, TelemetryError::mqtt_failed);
+                });
                 probe_timeout.start_oneshot(kMqttTestTimeout);
                 probe->start();
             } catch (const std::exception& e) {
-                finish_probe(e.what());
+                finish_probe(e.what(), TelemetryError::mqtt_failed);
             }
         };
 

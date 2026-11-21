@@ -25,7 +25,7 @@
 
 namespace sensornode::ota {
 
-const char* to_string(OtaState s) {
+const char* state_name(OtaState s) {
     switch (s) {
     case OtaState::idle:        return "idle";
     case OtaState::downloading: return "downloading";
@@ -54,7 +54,7 @@ OtaManager::OtaManager(std::unique_ptr<Installer> installer, std::unique_ptr<Reb
     rebooter_->on_event([this](const Event& e) { dispatch(e); });
 }
 
-Error OtaManager::dispatch(const Event& e) {
+OtaError OtaManager::dispatch(const Event& e) {
     switch (snap_.state) {
     case OtaState::idle:        return on_idle(e);
     case OtaState::downloading: return on_downloading(e);
@@ -63,13 +63,13 @@ Error OtaManager::dispatch(const Event& e) {
     case OtaState::failed:      return on_failed(e);
     case OtaState::rebooting:   return on_rebooting(e);
     }
-    return Error::none;
+    return OtaError::none;
 }
 
-Error OtaManager::on_idle(const Event& e) {
+OtaError OtaManager::on_idle(const Event& e) {
     switch (e.type) {
     case EventType::install: return begin_install(e.text);
-    case EventType::reboot:  return Error::no_update_installed;
+    case EventType::reboot:  return OtaError::no_update_installed;
     case EventType::download_progress:
     case EventType::install_progress:
     case EventType::install_ok:
@@ -77,14 +77,14 @@ Error OtaManager::on_idle(const Event& e) {
     case EventType::reboot_failed:
         break;
     }
-    return Error::none;
+    return OtaError::none;
 }
 
-Error OtaManager::on_downloading(const Event& e) {
+OtaError OtaManager::on_downloading(const Event& e) {
     switch (e.type) {
     case EventType::install:
     case EventType::reboot:
-        return Error::busy;
+        return OtaError::busy;
     case EventType::download_progress:
         update_percent(e.percent);
         break;
@@ -101,14 +101,14 @@ Error OtaManager::on_downloading(const Event& e) {
     case EventType::reboot_failed:
         break;
     }
-    return Error::none;
+    return OtaError::none;
 }
 
-Error OtaManager::on_installing(const Event& e) {
+OtaError OtaManager::on_installing(const Event& e) {
     switch (e.type) {
     case EventType::install:
     case EventType::reboot:
-        return Error::busy;
+        return OtaError::busy;
     case EventType::install_progress:
         update_percent(e.percent);
         break;
@@ -122,13 +122,13 @@ Error OtaManager::on_installing(const Event& e) {
     case EventType::reboot_failed:
         break;
     }
-    return Error::none;
+    return OtaError::none;
 }
 
-Error OtaManager::on_done(const Event& e) {
+OtaError OtaManager::on_done(const Event& e) {
     switch (e.type) {
     case EventType::install:
-        return Error::reboot_pending;
+        return OtaError::reboot_pending;
     case EventType::reboot:
         begin_reboot();
         break;
@@ -139,19 +139,19 @@ Error OtaManager::on_done(const Event& e) {
     case EventType::reboot_failed:
         break;
     }
-    return Error::none;
+    return OtaError::none;
 }
 
-Error OtaManager::on_failed(const Event& e) {
+OtaError OtaManager::on_failed(const Event& e) {
     return on_idle(e);
 }
 
-Error OtaManager::on_rebooting(const Event& e) {
+OtaError OtaManager::on_rebooting(const Event& e) {
     switch (e.type) {
     case EventType::install:
-        return Error::reboot_pending;
+        return OtaError::reboot_pending;
     case EventType::reboot:
-        return Error::already_rebooting;
+        return OtaError::already_rebooting;
     case EventType::reboot_failed:
         fail_reboot(e.text);
         break;
@@ -161,29 +161,29 @@ Error OtaManager::on_rebooting(const Event& e) {
     case EventType::install_failed:
         break;
     }
-    return Error::none;
+    return OtaError::none;
 }
 
-Error OtaManager::install_file(const std::string& path, const std::string& version) {
+OtaError OtaManager::install_file(const std::string& path, const std::string& version) {
     const std::string prefix = upload_dir_ + "/";
     struct stat sb{};
     if (upload_dir_.empty() || path.rfind(prefix, 0) != 0 || path.find("..") != std::string::npos ||
         path.find('/', prefix.size()) != std::string::npos || ::stat(path.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode)) {
         SN_LOG_WARN("ota", "install file rejected path=%s", log::quote(path).c_str());
-        return Error::invalid_file;
+        return OtaError::invalid_file;
     }
     file_version_ = version;
-    const Error err = dispatch({EventType::install, 0, path});
+    const OtaError err = dispatch({EventType::install, 0, path});
     file_version_.clear();
     return err;
 }
 
-Error OtaManager::begin_install(const std::string& url) {
+OtaError OtaManager::begin_install(const std::string& url) {
     const bool file = !url.empty() && url.front() == '/';
-    if (url.empty() && !snap_.available) return Error::no_update_available;
+    if (url.empty() && !snap_.available) return OtaError::no_update_available;
     const std::string target = url.empty() ? snap_.available->url : url;
-    if (!file && !valid_url(target)) return Error::invalid_url;
-    if (sys_.read().trial_boot()) return Error::trial_boot;
+    if (!file && !valid_url(target)) return OtaError::invalid_url;
+    if (sys_.read().trial_boot()) return OtaError::trial_boot;
 
     snap_.url     = target;
     snap_.source  = file ? "file" : "server";
@@ -195,9 +195,8 @@ Error OtaManager::begin_install(const std::string& url) {
     SN_LOG_NOTICE("ota", "install started url=%s", log::quote(target).c_str());
     enter(OtaState::downloading);
 
-    std::string error;
-    if (!installer_->start(target, error)) fail_install(error);
-    return Error::none;
+    if (!installer_->start(target)) fail_install(installer_->error());
+    return OtaError::none;
 }
 
 void OtaManager::begin_reboot() {
@@ -205,8 +204,7 @@ void OtaManager::begin_reboot() {
     SN_LOG_NOTICE("ota", "reboot requested");
     enter(OtaState::rebooting);
 
-    std::string error;
-    if (!rebooter_->start(error)) fail_reboot(error);
+    if (!rebooter_->start()) fail_reboot(rebooter_->error());
 }
 
 void OtaManager::finish_install() {
@@ -250,7 +248,7 @@ void OtaManager::fail_reboot(const std::string& error) {
 
 void OtaManager::enter(OtaState s) {
     snap_.state = s;
-    SN_LOG_INFO("ota", "state=%s", to_string(s));
+    SN_LOG_INFO("ota", "state=%s", state_name(s));
     notify(OtaChange::state);
 }
 

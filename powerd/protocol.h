@@ -1,5 +1,7 @@
 #pragma once
 
+#include "powerd/error.h"
+
 #include <nlohmann/json.hpp>
 
 #include <optional>
@@ -11,6 +13,6 @@ std::string make_hello();
 
 std::optional<std::string> handle_command(const std::string& line, nlohmann::json& pending);
 
-std::string make_reboot_reply(nlohmann::json pending, const char* error);
+std::string make_reboot_reply(nlohmann::json pending, PowerError err);
 
 } // namespace sensornode::power

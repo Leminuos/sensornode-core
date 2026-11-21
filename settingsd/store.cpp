@@ -116,17 +116,17 @@ void Store::load() {
     }
 }
 
-const char* Store::set(const std::string& key, const json& value) {
+SettingsError Store::set(const std::string& key, const json& value) {
     const Spec* spec = find_spec(key);
-    if (!spec) return "unknown key";
-    if (!valid(*spec, value)) return "invalid value";
+    if (!spec) return SettingsError::unknown_key;
+    if (!valid(*spec, value)) return SettingsError::invalid_value;
 
     if (values_[key] != value) {
         values_[key] = value;
         dirty_ = true;
         save_timer_.start_oneshot(kSaveDelay);
     }
-    return nullptr;
+    return SettingsError::none;
 }
 
 bool Store::reset() {
@@ -149,9 +149,8 @@ void Store::flush() {
 bool Store::save() {
     root_.update(values_);
 
-    std::string err;
-    if (!write_file_atomic(path_, root_.dump(2) + "\n", err)) {
-        SN_LOG_ERR("settings", "save failed: %s path=%s", err.c_str(), path_.c_str());
+    if (const int rc = write_file_atomic(path_, root_.dump(2) + "\n")) {
+        SN_LOG_ERR("settings", "save failed: %s path=%s", log::errstr(rc).c_str(), path_.c_str());
         return false;
     }
     return true;

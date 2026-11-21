@@ -15,12 +15,15 @@ class Installer {
 public:
     virtual ~Installer() = default;
 
-    virtual bool start(const std::string& url, std::string& err) = 0;
+    virtual bool start(const std::string& url) = 0;
+
+    const std::string& error() const noexcept { return error_; }
 
     void on_event(EventHandler h) { on_event_ = std::move(h); }
 
 protected:
     EventHandler on_event_;
+    std::string  error_;
 };
 
 // Giả lập tải + cài bằng timer, url chứa fail thì lỗi giữa lúc cài.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "common/timer.h"
+#include "settingsd/error.h"
 
 #include <nlohmann/json.hpp>
 
@@ -22,8 +23,7 @@ public:
 
     const nlohmann::json& values() const noexcept { return values_; }
 
-    // Trả về nullptr nếu thành công, ngược lại là lý do từ chối.
-    const char* set(const std::string& key, const nlohmann::json& value);
+    SettingsError set(const std::string& key, const nlohmann::json& value);
 
     bool reset();
 

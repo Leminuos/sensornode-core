@@ -2,6 +2,7 @@
 
 #include "common/timer.h"
 #include "common/wpa_client.h"
+#include "webd/error.h"
 
 #include <nlohmann/json.hpp>
 
@@ -13,7 +14,7 @@ namespace sensornode::web {
 
 class Wifi {
 public:
-    using Done   = std::function<void(const std::string& error, const nlohmann::json& result)>;
+    using Done   = std::function<void(const nlohmann::json& result, WebError error)>;
     using Status = std::function<void(const nlohmann::json& status)>;
 
     Wifi(EventLoop& loop, std::string ctrl_path, std::string local_dir);
@@ -31,10 +32,10 @@ private:
     void wait_event(std::function<bool(const std::string&)> match, std::chrono::milliseconds timeout,
                     std::function<void(const std::string& event)> cb);
     void stop_wait();
-    void finish(const std::string& error, const nlohmann::json& result = nlohmann::json::object());
+    void finish(const nlohmann::json& result = nlohmann::json::object(), WebError error = WebError::none);
     void read_scan_results();
     void select(int id, bool added);
-    void restore_others(int id, bool added, const std::string& error);
+    void restore_others(int id, bool added, WebError error);
 
     WpaClient   wpa_;           // kênh nói chuyện với wpa_supplicant
     Timer       wait_timer_;    // timeout cho wait_event

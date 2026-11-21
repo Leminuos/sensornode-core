@@ -20,12 +20,13 @@ Rebooter::Rebooter(EventLoop& loop, std::vector<std::string> argv)
     });
 }
 
-bool Rebooter::start(std::string& err) {
+bool Rebooter::start() {
+    error_.clear();
     last_line_.clear();
     try {
         proc_.start(argv_);
     } catch (const std::exception& e) {
-        err = e.what();
+        error_ = e.what();
         return false;
     }
     SN_LOG_NOTICE("reboot", "spawned pid=%d cmd=%s", static_cast<int>(proc_.pid()), argv_[0].c_str());

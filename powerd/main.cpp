@@ -26,6 +26,8 @@
 
 namespace {
 
+using sensornode::power::PowerError;
+
 bool show_help    = false;
 bool show_version = false;
 
@@ -162,7 +164,8 @@ int main(int argc, char* argv[])
             } else {
                 SN_LOG_ERR("reboot", "command failed: %s", st.describe().c_str());
             }
-            server.send(waiting, sensornode::power::make_reboot_reply(pending, st.success() ? nullptr : "reboot failed"));
+            const PowerError err = st.success() ? PowerError::none : PowerError::reboot_failed;
+            server.send(waiting, sensornode::power::make_reboot_reply(pending, err));
         });
 
         server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& p) {
@@ -183,14 +186,14 @@ int main(int argc, char* argv[])
                 return;
             }
             if (reboot.running()) {
-                server.send(id, sensornode::power::make_reboot_reply(std::move(base), "already rebooting"));
+                server.send(id, sensornode::power::make_reboot_reply(std::move(base), PowerError::already_rebooting));
                 return;
             }
             try {
                 reboot.start(reboot_argv);
             } catch (const std::exception& e) {
                 SN_LOG_ERR("reboot", "spawn failed: %s", e.what());
-                server.send(id, sensornode::power::make_reboot_reply(std::move(base), "reboot failed"));
+                server.send(id, sensornode::power::make_reboot_reply(std::move(base), PowerError::reboot_failed));
                 return;
             }
             const sensornode::PeerCred* p = server.peer(id);

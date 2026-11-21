@@ -47,6 +47,10 @@ json error_reply(json reply, const char* msg) {
     return reply;
 }
 
+json error_reply(json reply, telemetry::TelemetryError err) {
+    return error_reply(std::move(reply), error_name(err));
+}
+
 } // namespace
 
 std::string make_hello(std::chrono::milliseconds interval, const std::string& node,
@@ -65,8 +69,9 @@ std::string make_hello(std::chrono::milliseconds interval, const std::string& no
     });
 }
 
-std::string make_mqtt_test_reply(json reply, const char* error) {
-    if (error) return to_line(error_reply(std::move(reply), error));
+std::string make_mqtt_test_reply(json reply, const char* detail, telemetry::TelemetryError err) {
+    if (err == telemetry::TelemetryError::mqtt_failed && detail) return to_line(error_reply(std::move(reply), detail));
+    if (err != telemetry::TelemetryError::none) return to_line(error_reply(std::move(reply), err));
     reply["ok"] = true;
     return to_line(reply);
 }
@@ -102,7 +107,7 @@ std::string handle_command(const std::string& line, const Sample* latest, const 
 
     const json req = json::parse(line, nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
-        return to_line(error_reply(std::move(reply), "invalid json"));
+        return to_line(error_reply(std::move(reply), telemetry::TelemetryError::invalid_json));
     }
 
     const auto id = req.find("id");
@@ -110,7 +115,7 @@ std::string handle_command(const std::string& line, const Sample* latest, const 
 
     const auto cmd_it = req.find("cmd");
     if (cmd_it == req.end() || !cmd_it->is_string()) {
-        return to_line(error_reply(std::move(reply), "missing cmd"));
+        return to_line(error_reply(std::move(reply), telemetry::TelemetryError::missing_cmd));
     }
 
     const std::string& cmd = cmd_it->get_ref<const std::string&>();
@@ -119,17 +124,17 @@ std::string handle_command(const std::string& line, const Sample* latest, const 
     if (cmd == "ping") {
         reply["ok"] = true;
     } else if (cmd == "get_latest") {
-        if (!latest) return to_line(error_reply(std::move(reply), "no sample yet"));
+        if (!latest) return to_line(error_reply(std::move(reply), telemetry::TelemetryError::no_sample_yet));
         reply["ok"]     = true;
         reply["sample"] = sample_to_json(*latest);
     } else if (cmd == "set_interval") {
         const auto value = req.find("interval_ms");
         if (value == req.end() || !value->is_number_integer()) {
-            return to_line(error_reply(std::move(reply), "invalid interval"));
+            return to_line(error_reply(std::move(reply), telemetry::TelemetryError::invalid_interval));
         }
         const auto ms = value->get<long long>();
         if (ms < kMinInterval.count() || ms > kMaxInterval.count()) {
-            return to_line(error_reply(std::move(reply), "invalid interval"));
+            return to_line(error_reply(std::move(reply), telemetry::TelemetryError::invalid_interval));
         }
         set_interval(std::chrono::milliseconds{ms});
         reply["ok"] = true;
@@ -140,12 +145,12 @@ std::string handle_command(const std::string& line, const Sample* latest, const 
             host->get_ref<const std::string&>().size() > 255 ||
             port == req.end() || !port->is_number_integer() || port->get<long long>() < 1 ||
             port->get<long long>() > 65535) {
-            return to_line(error_reply(std::move(reply), "invalid broker"));
+            return to_line(error_reply(std::move(reply), telemetry::TelemetryError::invalid_broker));
         }
         test = MqttTestRequest{std::move(reply), host->get<std::string>(), port->get<int>()};
         return {};
     } else {
-        return to_line(error_reply(std::move(reply), "unknown command"));
+        return to_line(error_reply(std::move(reply), telemetry::TelemetryError::unknown_command));
     }
 
     return to_line(reply);

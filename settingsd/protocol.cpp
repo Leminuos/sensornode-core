@@ -10,9 +10,9 @@ std::string to_line(const json& j) {
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
-json error_reply(json reply, const char* msg) {
+json error_reply(json reply, SettingsError err) {
     reply["ok"]    = false;
-    reply["error"] = msg;
+    reply["error"] = error_name(err);
     return reply;
 }
 
@@ -62,7 +62,7 @@ std::string handle_command(const std::string& line, Store& store, std::string& e
 
     const json req = json::parse(line, nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
-        return to_line(error_reply(std::move(reply), "invalid json"));
+        return to_line(error_reply(std::move(reply), SettingsError::invalid_json));
     }
 
     const auto id = req.find("id");
@@ -70,7 +70,7 @@ std::string handle_command(const std::string& line, Store& store, std::string& e
 
     const auto cmd_it = req.find("cmd");
     if (cmd_it == req.end() || !cmd_it->is_string()) {
-        return to_line(error_reply(std::move(reply), "missing cmd"));
+        return to_line(error_reply(std::move(reply), SettingsError::missing_cmd));
     }
 
     const std::string& cmd = cmd_it->get_ref<const std::string&>();
@@ -82,12 +82,12 @@ std::string handle_command(const std::string& line, Store& store, std::string& e
         const auto key   = req.find("key");
         const auto value = req.find("value");
         if (key == req.end() || !key->is_string()) {
-            return to_line(error_reply(std::move(reply), "unknown key"));
+            return to_line(error_reply(std::move(reply), SettingsError::unknown_key));
         }
-        if (value == req.end()) return to_line(error_reply(std::move(reply), "invalid value"));
+        if (value == req.end()) return to_line(error_reply(std::move(reply), SettingsError::invalid_value));
 
         const json before = store.values();
-        if (const char* err = store.set(key->get<std::string>(), *value)) {
+        if (const SettingsError err = store.set(key->get<std::string>(), *value); err != SettingsError::none) {
             return to_line(error_reply(std::move(reply), err));
         }
         reply["ok"] = true;
@@ -98,11 +98,11 @@ std::string handle_command(const std::string& line, Store& store, std::string& e
         const bool saved  = store.reset();
         json keys = changed_keys(before, store.values());
         if (!keys.empty()) event = make_changed(store, std::move(keys), source_of(req));
-        if (!saved) return to_line(error_reply(std::move(reply), "save failed"));
+        if (!saved) return to_line(error_reply(std::move(reply), SettingsError::save_failed));
         reply["ok"]       = true;
         reply["settings"] = store.values();
     } else {
-        return to_line(error_reply(std::move(reply), "unknown command"));
+        return to_line(error_reply(std::move(reply), SettingsError::unknown_command));
     }
 
     return to_line(reply);

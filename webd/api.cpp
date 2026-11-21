@@ -81,10 +81,10 @@ bool busy_error(const std::string& e) {
 }
 
 void reply_daemon_error(Reply& reply, const DaemonLink::Result& r) {
-    if (r.error == "unavailable" || r.error == "timeout") reply.error(503, "daemon_unavailable");
-    else if (busy_error(r.error))                        reply.error(409, "busy");
-    else if (r.error == "invalid value")                 reply.error(400, "invalid_value");
-    else                                                 reply.error(400, "bad_request");
+    if (r.error != WebError::rejected)  reply.error(503, "daemon_unavailable");
+    else if (busy_error(r.code))        reply.error(409, "busy");
+    else if (r.code == "invalid value") reply.error(400, "invalid_value");
+    else                                reply.error(400, "bad_request");
 }
 
 /* Đọc version firmware từ phần đầu của file .swu được upload.
@@ -274,7 +274,7 @@ void Api::on_telemetry(const json& msg) {
                  {"last_publish_ts", msg.value("last_publish_ts", json())},
                  {"queued", msg.value("queued", json())}};
         d_.telemetry.call({{"cmd", "get_latest"}}, [this](const DaemonLink::Result& r) {
-            if (r.ok && r.reply.contains("sample")) {
+            if (r.ok() && r.reply.contains("sample")) {
                 latest_ = r.reply["sample"];
                 update_sensors(latest_);
             }
@@ -376,7 +376,7 @@ void Api::publish_network(json net) {
 
 void Api::refresh_system() {
     d_.ota.call({{"cmd", "status"}}, [this](const DaemonLink::Result& r) {
-        if (r.ok) {
+        if (r.ok()) {
             system_ = r.reply.value("system", system_);
             if (system_.is_object()) system_.erase("errors");
             ota_ = r.reply.value("ota", ota_);
@@ -430,7 +430,7 @@ void Api::routes() {
 
     http_.route("POST", "/api/ota/check", [this](const Request&, Reply r) {
         d_.ota.call({{"cmd", "check"}}, [this, r](const DaemonLink::Result& res) mutable {
-            const char* result = !res.ok ? "failed" : res.reply.value("available", json()).is_null() ? "latest" : "available";
+            const char* result = !res.ok() ? "failed" : res.reply.value("available", json()).is_null() ? "latest" : "available";
             r.json(200, {{"result", result}, {"at", wall_ms()}});
         }, 10s);
     });
@@ -458,7 +458,7 @@ void Api::routes() {
 
     http_.route("POST", "/api/wifi/scan", [this](const Request&, Reply r) {
         if (!network_["wifi"].is_object()) return r.error(404, "not_found");
-        d_.wifi.scan([this, r](const std::string& err, const json& res) mutable { wifi_reply(r, err, res); });
+        d_.wifi.scan([this, r](const json& res, WebError err) mutable { wifi_reply(r, res, err); });
     });
     http_.route("POST", "/api/wifi/connect", [this](const Request& q, Reply r) {
         if (!network_["wifi"].is_object()) return r.error(404, "not_found");
@@ -469,11 +469,11 @@ void Api::routes() {
             return r.error(400, "bad_request");
         }
         d_.wifi.connect(body["ssid"].get<std::string>(), body.value("psk", ""), body.value("hidden", false),
-                        [this, r](const std::string& err, const json& res) mutable { wifi_reply(r, err, res); });
+                        [this, r](const json& res, WebError err) mutable { wifi_reply(r, res, err); });
     });
     http_.route("POST", "/api/wifi/forget", [this](const Request&, Reply r) {
         if (!network_["wifi"].is_object()) return r.error(404, "not_found");
-        d_.wifi.forget([this, r](const std::string& err, const json& res) mutable { wifi_reply(r, err, res); });
+        d_.wifi.forget([this, r](const json& res, WebError err) mutable { wifi_reply(r, res, err); });
     });
 }
 
@@ -520,7 +520,7 @@ void Api::put_settings(const Request& req, Reply reply) {
         const auto& [key, value] = j->sets[j->next];
         d_.settings.call({{"cmd", "set"}, {"key", key}, {"value", value}, {"source", "web"}},
                          [this, j, key = key, value = value](const DaemonLink::Result& r) {
-            if (!r.ok) {
+            if (!r.ok()) {
                 reply_daemon_error(j->reply, r);
                 j->step = nullptr;
                 return;
@@ -535,9 +535,9 @@ void Api::put_settings(const Request& req, Reply reply) {
 
     d_.telemetry.call({{"cmd", "set_interval"}, {"interval_ms", interval_s * 1000}},
                       [this, job, interval_s](const DaemonLink::Result& r) {
-        if (!r.ok) {
-            SN_LOG_WARN("api", "set_interval failed: %s", r.error.c_str());
-            job->reply.error(503, r.error == "unavailable" ? "daemon_unavailable" : "telemetry_timeout");
+        if (!r.ok()) {
+            SN_LOG_WARN("api", "set_interval failed: %s", r.describe());
+            job->reply.error(503, r.error == WebError::unavailable ? "daemon_unavailable" : "telemetry_timeout");
             job->step = nullptr;
             return;
         }
@@ -550,8 +550,8 @@ void Api::put_settings(const Request& req, Reply reply) {
 // Đưa settings về mặc định, rồi báo telemetryd áp dụng chu kỳ đo mặc định ngay.
 void Api::reset_settings(Reply reply) {
     d_.settings.call({{"cmd", "reset"}, {"source", "web"}}, [this, reply](const DaemonLink::Result& r) mutable {
-        if (!r.ok) {
-            if (r.error == "unavailable" || r.error == "timeout") return reply.error(503, "daemon_unavailable");
+        if (!r.ok()) {
+            if (r.error != WebError::rejected) return reply.error(503, "daemon_unavailable");
             return reply.error(500, "save_failed");
         }
         settings_ = r.reply.value("settings", settings_);
@@ -560,7 +560,7 @@ void Api::reset_settings(Reply reply) {
         if (period.is_number_integer()) {
             d_.telemetry.call({{"cmd", "set_interval"}, {"interval_ms", period.get<std::int64_t>() * 1000}},
                               [](const DaemonLink::Result& res) {
-                if (!res.ok) SN_LOG_WARN("api", "set_interval after reset failed: %s", res.error.c_str());
+                if (!res.ok()) SN_LOG_WARN("api", "set_interval after reset failed: %s", res.describe());
             });
         }
         reply.json(200, {{"settings", web_settings()}});
@@ -569,7 +569,7 @@ void Api::reset_settings(Reply reply) {
 
 void Api::ota_command(json cmd, Reply reply, std::chrono::milliseconds timeout) {
     d_.ota.call(std::move(cmd), [reply](const DaemonLink::Result& r) mutable {
-        if (r.ok) reply.json(200, json::object());
+        if (r.ok()) reply.json(200, json::object());
         else reply_daemon_error(reply, r);
     }, timeout);
 }
@@ -579,23 +579,25 @@ void Api::restart(Reply reply) {
     if (st == "downloading" || st == "installing") return reply.error(409, "busy");
     SN_LOG_NOTICE("api", "restart requested from web");
     d_.power.call({{"cmd", "reboot"}}, [reply](const DaemonLink::Result& r) mutable {
-        if (r.ok) reply.json(200, json::object());
-        else if (r.error == "reboot failed") reply.error(500, "reboot_failed");
+        if (r.ok()) reply.json(200, json::object());
+        else if (r.code == "reboot failed") reply.error(500, "reboot_failed");
         else reply_daemon_error(reply, r);
     }, 30s);
 }
 
-void Api::wifi_reply(Reply reply, const std::string& error, const json& result) {
-    if (error.empty()) {
+void Api::wifi_reply(Reply reply, const json& result, WebError error) {
+    switch (error) {
+    case WebError::none:
         reply.json(200, result.is_null() ? json::object() : result);
         poll_system();
         return;
+    case WebError::unavailable:   return reply.error(503, "daemon_unavailable");
+    case WebError::busy:          return reply.error(409, "busy");
+    case WebError::timeout:       return reply.error(504, "timeout");
+    case WebError::auth_failed:   return reply.error(400, "auth_failed");
+    case WebError::rejected:
+    case WebError::invalid_value: return reply.error(400, "invalid_value");
     }
-    if (error == "unavailable")       reply.error(503, "daemon_unavailable");
-    else if (error == "busy")         reply.error(409, "busy");
-    else if (error == "timeout")      reply.error(504, "timeout");
-    else if (error == "auth_failed")  reply.error(400, "auth_failed");
-    else                              reply.error(400, "invalid_value");
 }
 
 namespace {
@@ -623,10 +625,10 @@ void Api::put_mqtt(const Request& req, Reply reply) {
     // settingsd phát changed, telemetryd và otad tự chuyển sang broker mới.
     d_.settings.call({{"cmd", "set"}, {"key", "mqtt_host"}, {"value", host}, {"source", "web"}},
                      [this, reply, port](const DaemonLink::Result& r) mutable {
-        if (!r.ok) return reply_daemon_error(reply, r);
+        if (!r.ok()) return reply_daemon_error(reply, r);
         d_.settings.call({{"cmd", "set"}, {"key", "mqtt_port"}, {"value", port}, {"source", "web"}},
                          [reply](const DaemonLink::Result& r2) mutable {
-            if (!r2.ok) return reply_daemon_error(reply, r2);
+            if (!r2.ok()) return reply_daemon_error(reply, r2);
             reply.json(200, json::object());
         });
     });
@@ -637,9 +639,9 @@ void Api::test_mqtt(const Request& req, Reply reply) {
     int port = 0;
     if (!parse_broker(req.body, host, port)) return reply.error(400, "invalid_value");
     d_.telemetry.call({{"cmd", "mqtt_test"}, {"host", host}, {"port", port}}, [reply](const DaemonLink::Result& r) mutable {
-        if (r.ok) return reply.json(200, json::object());
-        if (r.error == "unavailable") return reply.error(503, "daemon_unavailable");
-        if (r.error == "busy") return reply.error(409, "busy");
+        if (r.ok()) return reply.json(200, json::object());
+        if (r.error == WebError::unavailable) return reply.error(503, "daemon_unavailable");
+        if (r.code == "busy") return reply.error(409, "busy");
         reply.error(504, "timeout");
     }, 10s);
 }
@@ -728,9 +730,9 @@ std::unique_ptr<UploadSink> Api::open_upload(const Request& req, Reply& reply) {
         json cmd = {{"cmd", "install"}, {"file", f->path}};
         if (valid_version(version)) cmd["version"] = version;
         d_.ota.call(std::move(cmd), [f, r](const DaemonLink::Result& res) mutable {
-            if (res.ok) return r.json(200, json::object());
+            if (res.ok()) return r.json(200, json::object());
             f->discard();
-            if (res.error == "invalid file") r.error(400, "invalid_file");
+            if (res.code == "invalid file") r.error(400, "invalid_file");
             else reply_daemon_error(r, res);
         });
     };

@@ -10,9 +10,9 @@ std::string to_line(const json& j) {
     return j.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
-json error_reply(json reply, const char* msg) {
+json error_reply(json reply, PowerError err) {
     reply["ok"]    = false;
-    reply["error"] = msg;
+    reply["error"] = error_name(err);
     return reply;
 }
 
@@ -31,7 +31,7 @@ std::optional<std::string> handle_command(const std::string& line, json& pending
 
     const json req = json::parse(line, nullptr, false);
     if (req.is_discarded() || !req.is_object()) {
-        return to_line(error_reply(std::move(reply), "invalid json"));
+        return to_line(error_reply(std::move(reply), PowerError::invalid_json));
     }
 
     const auto id = req.find("id");
@@ -39,7 +39,7 @@ std::optional<std::string> handle_command(const std::string& line, json& pending
 
     const auto cmd_it = req.find("cmd");
     if (cmd_it == req.end() || !cmd_it->is_string()) {
-        return to_line(error_reply(std::move(reply), "missing cmd"));
+        return to_line(error_reply(std::move(reply), PowerError::missing_cmd));
     }
 
     const std::string& cmd = cmd_it->get_ref<const std::string&>();
@@ -53,11 +53,11 @@ std::optional<std::string> handle_command(const std::string& line, json& pending
         pending = std::move(reply);
         return std::nullopt;
     }
-    return to_line(error_reply(std::move(reply), "unknown command"));
+    return to_line(error_reply(std::move(reply), PowerError::unknown_command));
 }
 
-std::string make_reboot_reply(json pending, const char* error) {
-    if (error) return to_line(error_reply(std::move(pending), error));
+std::string make_reboot_reply(json pending, PowerError err) {
+    if (err != PowerError::none) return to_line(error_reply(std::move(pending), err));
     pending["ok"] = true;
     return to_line(pending);
 }

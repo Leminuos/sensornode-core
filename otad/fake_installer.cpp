@@ -19,7 +19,8 @@ class FakeInstaller final : public Installer {
 public:
     explicit FakeInstaller(EventLoop& loop) : timer_(loop, [this](std::uint64_t) { step(); }) {}
 
-    bool start(const std::string& url, std::string&) override {
+    bool start(const std::string& url) override {
+        error_.clear();
         fail_     = url.find("fail") != std::string::npos;
         progress_ = EventType::download_progress;
         percent_  = 0;

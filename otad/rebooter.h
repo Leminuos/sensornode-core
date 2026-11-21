@@ -19,7 +19,10 @@ public:
     Rebooter(const Rebooter&) = delete;
     Rebooter& operator=(const Rebooter&) = delete;
 
-    bool start(std::string& err);
+    bool start();
+
+    // Lý do start() vừa thất bại. Lệnh reboot lỗi sau đó đi qua event reboot_failed.
+    const std::string& error() const noexcept { return error_; }
 
     void on_event(EventHandler h) { on_event_ = std::move(h); }
 
@@ -27,6 +30,7 @@ private:
     Process                  proc_;
     std::vector<std::string> argv_;
     std::string              last_line_;
+    std::string              error_;
     EventHandler             on_event_;
 };
 

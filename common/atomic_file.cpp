@@ -1,7 +1,5 @@
 #include "common/atomic_file.h"
 
-#include "common/log.h"
-
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -22,7 +20,7 @@ namespace sensornode {
  * Trên Linux, đổi tên là thao tác atomic: nó xảy ra trọn vẹn hoặc không xảy ra.
  */
 
-bool write_file_atomic(const std::string& path, std::string_view text, std::string& error) {
+int write_file_atomic(const std::string& path, std::string_view text) {
     /* File tạm nằm cùng thư mục với file đích, vì rename chỉ atomic
      * khi hai file cùng một filesystem và cùng thư mục là cách duy
      * nhất đảm bảo điều này.
@@ -36,10 +34,7 @@ bool write_file_atomic(const std::string& path, std::string_view text, std::stri
      * + O_CLOEXEC  : Tự đóng trong tiến trình con, như ở các file trước
      **/
     const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
-    if (fd < 0) {
-        error = log::errstr(errno);
-        return false;
-    }
+    if (fd < 0) return errno;
 
     /*
      * Ghi đủ toàn bộ nội dung rồi fsync để dữ liệu thật sự nằm trên disk trước khi rename.
@@ -51,11 +46,12 @@ bool write_file_atomic(const std::string& path, std::string_view text, std::stri
     ::close(fd);
 
     if (!written || std::rename(tmp.c_str(), path.c_str()) != 0) {
-        error = log::errstr(written ? errno : err);
+        // write() ghi thiếu mà không lỗi thì errno không được đặt.
+        const int rc = written ? errno : (err != 0 ? err : EIO);
         ::unlink(tmp.c_str());  // xóa file tạm
-        return false;
+        return rc;
     }
-    return true;
+    return 0;
 }
 
 } // namespace sensornode

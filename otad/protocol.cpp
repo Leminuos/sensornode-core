@@ -17,26 +17,7 @@ json or_null(const std::optional<T>& v) {
     return v ? json(*v) : json(nullptr);
 }
 
-const char* to_string(Error e) {
-    switch (e) {
-    case Error::none:                return "";
-    case Error::invalid_json:        return "invalid json";
-    case Error::missing_cmd:         return "missing cmd";
-    case Error::unknown_command:     return "unknown command";
-    case Error::no_update_available: return "no update available";
-    case Error::invalid_url:         return "invalid url";
-    case Error::busy:                return "busy";
-    case Error::reboot_pending:      return "reboot pending";
-    case Error::no_update_installed: return "no update installed";
-    case Error::already_rebooting:   return "already rebooting";
-    case Error::trial_boot:          return "trial boot";
-    case Error::mqtt_unavailable:    return "mqtt unavailable";
-    case Error::invalid_file:        return "invalid file";
-    }
-    return "unknown error";
-}
-
-const char* to_string(OtaChange c) {
+const char* change_name(OtaChange c) {
     switch (c) {
     case OtaChange::state:     return "state";
     case OtaChange::progress:  return "progress";
@@ -78,7 +59,7 @@ json ota_to_json(const Snapshot& s) {
     const bool has_percent = running || s.state == OtaState::done || s.state == OtaState::rebooting;
 
     return {
-        {"state",       to_string(s.state)},
+        {"state",       state_name(s.state)},
         {"percent",     has_percent ? json(s.percent) : json(nullptr)},
         {"url",         s.url.empty() ? json(nullptr) : json(s.url)},
         {"error",       s.error.empty() ? json(nullptr) : json(s.error)},
@@ -90,7 +71,7 @@ json ota_to_json(const Snapshot& s) {
     };
 }
 
-Command reject(Command c, Error err) {
+Command reject(Command c, OtaError err) {
     c.type  = CommandType::invalid;
     c.error = err;
     return c;
@@ -103,13 +84,13 @@ Command parse_command(const std::string& line) {
     c.reply = {{"type", "reply"}};
 
     const json req = json::parse(line, nullptr, false);
-    if (req.is_discarded() || !req.is_object()) return reject(std::move(c), Error::invalid_json);
+    if (req.is_discarded() || !req.is_object()) return reject(std::move(c), OtaError::invalid_json);
 
     const auto id = req.find("id");
     if (id != req.end()) c.reply["id"] = *id;
 
     const auto cmd_it = req.find("cmd");
-    if (cmd_it == req.end() || !cmd_it->is_string()) return reject(std::move(c), Error::missing_cmd);
+    if (cmd_it == req.end() || !cmd_it->is_string()) return reject(std::move(c), OtaError::missing_cmd);
 
     const std::string& cmd = cmd_it->get_ref<const std::string&>();
     c.reply["cmd"] = cmd;
@@ -121,17 +102,19 @@ Command parse_command(const std::string& line) {
     } else if (cmd == "install") {
         if (const auto it = req.find("url"); it != req.end()) {
             if (!it->is_string() || it->get_ref<const std::string&>().empty()) {
-                return reject(std::move(c), Error::invalid_url);
+                return reject(std::move(c), OtaError::invalid_url);
             }
             c.url = it->get<std::string>();
         }
         if (const auto it = req.find("file"); it != req.end()) {
             if (!it->is_string() || it->get_ref<const std::string&>().empty() || !c.url.empty()) {
-                return reject(std::move(c), Error::invalid_file);
+                return reject(std::move(c), OtaError::invalid_file);
             }
             c.file = it->get<std::string>();
             if (const auto v = req.find("version"); v != req.end()) {
-                if (!v->is_string() || !valid_version(v->get<std::string>())) return reject(std::move(c), Error::invalid_file);
+                if (!v->is_string() || !valid_version(v->get<std::string>())) {
+                    return reject(std::move(c), OtaError::invalid_file);
+                }
                 c.version = v->get<std::string>();
             }
         }
@@ -143,15 +126,15 @@ Command parse_command(const std::string& line) {
     } else if (cmd == "dismiss_rollback") {
         c.type = CommandType::dismiss_rollback;
     } else {
-        return reject(std::move(c), Error::unknown_command);
+        return reject(std::move(c), OtaError::unknown_command);
     }
     return c;
 }
 
-std::string make_reply(const Command& cmd, Error err) {
+std::string make_reply(const Command& cmd, OtaError err) {
     json reply = cmd.reply;
-    reply["ok"] = err == Error::none;
-    if (err != Error::none) reply["error"] = to_string(err);
+    reply["ok"] = err == OtaError::none;
+    if (err != OtaError::none) reply["error"] = error_name(err);
     return to_line(reply);
 }
 
@@ -172,11 +155,11 @@ std::string make_hello(const Snapshot& ota) {
     });
 }
 
-std::string make_check_reply(const Command& cmd, Error err, const Snapshot& ota) {
+std::string make_check_reply(const Command& cmd, const Snapshot& ota, OtaError err) {
     json reply = cmd.reply;
-    reply["ok"] = err == Error::none;
-    if (err != Error::none) {
-        reply["error"] = to_string(err);
+    reply["ok"] = err == OtaError::none;
+    if (err != OtaError::none) {
+        reply["error"] = error_name(err);
     } else {
         reply["available"] = manifest_to_json(ota.available);
     }
@@ -188,7 +171,7 @@ std::string make_system_event(const SystemStatus& sys) {
 }
 
 std::string make_event(OtaChange change, const Snapshot& ota) {
-    return to_line({{"type", to_string(change)}, {"ota", ota_to_json(ota)}});
+    return to_line({{"type", change_name(change)}, {"ota", ota_to_json(ota)}});
 }
 
 } // namespace sensornode::ota

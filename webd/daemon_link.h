@@ -2,6 +2,7 @@
 
 #include "common/timer.h"
 #include "common/unix_client.h"
+#include "webd/error.h"
 
 #include <nlohmann/json.hpp>
 
@@ -17,9 +18,12 @@ namespace sensornode::web {
 class DaemonLink {
 public:
     struct Result {
-        bool           ok = false;
-        nlohmann::json reply;   // reply đầy đủ, null khi daemon không trả lời
-        std::string    error;   // error của daemon
+        WebError       error = WebError::none;  // none, unavailable, timeout hoặc rejected
+        nlohmann::json reply;                   // reply đầy đủ, null khi daemon không trả lời
+        std::string    code;                    // mã lỗi của daemon, chỉ có khi error == rejected
+
+        bool ok() const noexcept { return error == WebError::none; }
+        const char* describe() const { return error == WebError::rejected ? code.c_str() : error_name(error); }
     };
 
     using Callback       = std::function<void(const Result&)>;
@@ -48,7 +52,7 @@ private:
 
     void on_line(const std::string& line);
     void sweep();
-    void fail_all(const char* error);
+    void fail_all(WebError error);
 
     std::string  name_;
     UnixClient   client_;

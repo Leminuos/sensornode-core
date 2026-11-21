@@ -1,5 +1,6 @@
 #pragma once
 
+#include "telemetryd/error.h"
 #include "telemetryd/sensors.h"
 
 #include <nlohmann/json.hpp>
@@ -50,7 +51,7 @@ struct MqttTestRequest {
 std::string handle_command(const std::string& line, const Sample* latest, const IntervalSetter& set_interval,
                            std::optional<MqttTestRequest>& test);
 
-// error là nullptr khi kết nối được.
-std::string make_mqtt_test_reply(nlohmann::json reply, const char* error);
+// Với TelemetryError::mqtt_failed, detail là lý do của libmosquitto và được gửi thay cho tên lỗi.
+std::string make_mqtt_test_reply(nlohmann::json reply, const char* detail, telemetry::TelemetryError err);
 
 } // namespace sensornode

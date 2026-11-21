@@ -64,7 +64,7 @@ private:
     bool update_sensors(const Json& sample);
     void poll_system();
     void publish_network(Json net);
-    void wifi_reply(Reply reply, const std::string& error, const Json& result);
+    void wifi_reply(Reply reply, const Json& result, WebError error);
 
     void put_settings(const Request& req, Reply reply);
     void reset_settings(Reply reply);

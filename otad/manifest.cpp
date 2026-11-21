@@ -24,6 +24,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <utility>
 
 namespace sensornode::ota {
 
@@ -83,55 +84,42 @@ int compare_versions(std::string_view a, std::string_view b) {
     return 0;
 }
 
-std::optional<Manifest> parse_manifest(std::string_view payload, std::string& err) {
-    if (payload.size() > kMaxPayload) {
-        err = "payload too large";
-        return std::nullopt;
-    }
+OtaError parse_manifest(std::string_view payload, Manifest& out) {
+    if (payload.size() > kMaxPayload) return OtaError::payload_too_large;
 
     const json j = json::parse(payload, nullptr, false);
-    if (j.is_discarded() || !j.is_object()) {
-        err = "invalid json";
-        return std::nullopt;
-    }
+    if (j.is_discarded() || !j.is_object()) return OtaError::invalid_json;
 
     Manifest m;
 
     const auto version = j.find("version");
     if (version == j.end() || !version->is_string() || !valid_version(version->get<std::string>())) {
-        err = "invalid version";
-        return std::nullopt;
+        return OtaError::invalid_version;
     }
     m.version = version->get<std::string>();
 
     const auto url = j.find("url");
     if (url == j.end() || !url->is_string() || !valid_url(url->get_ref<const std::string&>())) {
-        err = "invalid url";
-        return std::nullopt;
+        return OtaError::invalid_url;
     }
     m.url = url->get<std::string>();
 
     const auto size = j.find("size");
     if (size != j.end()) {
-        if (!size->is_number_unsigned()) {
-            err = "invalid size";
-            return std::nullopt;
-        }
+        if (!size->is_number_unsigned()) return OtaError::invalid_size;
         m.size = size->get<std::uint64_t>();
     }
 
     const auto sha = j.find("sha256");
     if (sha != j.end()) {
-        if (!sha->is_string() || !valid_sha256(sha->get<std::string>())) {
-            err = "invalid sha256";
-            return std::nullopt;
-        }
+        if (!sha->is_string() || !valid_sha256(sha->get<std::string>())) return OtaError::invalid_sha256;
         m.sha256 = sha->get<std::string>();
         std::transform(m.sha256.begin(), m.sha256.end(), m.sha256.begin(),
                        [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
     }
 
-    return m;
+    out = std::move(m);
+    return OtaError::none;
 }
 
 } // namespace sensornode::ota

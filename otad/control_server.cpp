@@ -48,21 +48,21 @@ void ControlServer::broadcast_system(const SystemStatus& sys) {
 std::optional<std::string> ControlServer::execute(UnixServer::ClientId id, const Command& cmd) {
     switch (cmd.type) {
     case CommandType::invalid: return make_reply(cmd, cmd.error);
-    case CommandType::ping:    return make_reply(cmd, Error::none);
+    case CommandType::ping:    return make_reply(cmd, OtaError::none);
     case CommandType::status:  return make_status_reply(cmd, ota_.snapshot(), sys_.read());
     case CommandType::install:
         return make_reply(cmd, cmd.file.empty() ? ota_.install(cmd.url) : ota_.install_file(cmd.file, cmd.version));
     case CommandType::reboot:  return make_reply(cmd, ota_.reboot());
     case CommandType::dismiss_rollback:
         ota_.dismiss_rollback();
-        return make_reply(cmd, Error::none);
+        return make_reply(cmd, OtaError::none);
     case CommandType::check:
-        if (!on_check_) return make_check_reply(cmd, Error::mqtt_unavailable, ota_.snapshot());
+        if (!on_check_) return make_check_reply(cmd, ota_.snapshot(), OtaError::mqtt_unavailable);
         // Client có thể đã ngắt kết nối khi done được gọi, send() tự bỏ qua id không còn.
-        on_check_([this, id, cmd](Error err) { server_.send(id, make_check_reply(cmd, err, ota_.snapshot())); });
+        on_check_([this, id, cmd](OtaError err) { server_.send(id, make_check_reply(cmd, ota_.snapshot(), err)); });
         return std::nullopt;
     }
-    return make_reply(cmd, Error::unknown_command);
+    return make_reply(cmd, OtaError::unknown_command);
 }
 
 } // namespace sensornode::ota

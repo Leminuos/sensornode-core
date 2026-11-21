@@ -1,5 +1,6 @@
 #pragma once
 
+#include "otad/error.h"
 #include "otad/manifest.h"
 
 #include <functional>
@@ -10,23 +11,7 @@ namespace sensornode::ota {
 
 enum class OtaState { idle, downloading, installing, done, failed, rebooting };
 
-const char* to_string(OtaState s);
-
-enum class Error {
-    none,
-    invalid_json,
-    missing_cmd,
-    unknown_command,
-    no_update_available,
-    invalid_url,
-    busy,
-    reboot_pending,
-    no_update_installed,
-    already_rebooting,
-    trial_boot,
-    mqtt_unavailable,
-    invalid_file,
-};
+const char* state_name(OtaState s);
 
 enum class EventType {
     install,

@@ -268,11 +268,11 @@ int main(int argc, char* argv[])
         ota.set_force_update(cfg.force_update);
         ota.set_upload_dir(cfg.upload_dir);
         if (cfg.force_update) SN_LOG_WARN("ota", "force-update enabled: manifests are not compared with sw_version");
-        SN_LOG_INFO("ota", "initial state=%s", sensornode::ota::to_string(ota.snapshot().state));
+        SN_LOG_INFO("ota", "initial state=%s", sensornode::ota::state_name(ota.snapshot().state));
 
         const auto update_status = [&]() {
             sensornode::systemd::notify(
-                std::string("STATUS=state=") + sensornode::ota::to_string(ota.snapshot().state) +
+                std::string("STATUS=state=") + sensornode::ota::state_name(ota.snapshot().state) +
                 " sw_version=" + or_unknown(st.sw_version) + " slot=" + or_unknown(st.running_slot));
         };
 
@@ -286,26 +286,26 @@ int main(int argc, char* argv[])
         // check: subscribe lại để broker gửi lại manifest retained, trả lời khi manifest tới
         // hoặc hết kCheckTimeout (broker không giữ manifest nào).
         std::unique_ptr<sensornode::MqttClient> mqtt;
-        std::vector<std::function<void(sensornode::ota::Error)>> check_waiters;
-        const auto finish_check = [&](sensornode::ota::Error err) {
+        std::vector<std::function<void(sensornode::ota::OtaError)>> check_waiters;
+        const auto finish_check = [&](sensornode::ota::OtaError err) {
             auto waiters = std::move(check_waiters);
             check_waiters.clear();
             for (auto& done : waiters) done(err);
         };
         sensornode::Timer check_timer(loop, [&](std::uint64_t) {
             SN_LOG_INFO("ota", "check finished: no manifest received");
-            finish_check(sensornode::ota::Error::none);
+            finish_check(sensornode::ota::OtaError::none);
         });
-        control.on_check([&](std::function<void(sensornode::ota::Error)> done) {
+        control.on_check([&](std::function<void(sensornode::ota::OtaError)> done) {
             if (!mqtt || !mqtt->connected()) {
-                done(sensornode::ota::Error::mqtt_unavailable);
+                done(sensornode::ota::OtaError::mqtt_unavailable);
                 return;
             }
             check_waiters.push_back(std::move(done));
             if (check_waiters.size() > 1) return;
             SN_LOG_INFO("ota", "check requested topic=%s", cfg.mqtt_topic.c_str());
             if (!mqtt->resubscribe(cfg.mqtt_topic, 1)) {
-                finish_check(sensornode::ota::Error::mqtt_unavailable);
+                finish_check(sensornode::ota::OtaError::mqtt_unavailable);
                 return;
             }
             check_timer.start_oneshot(kCheckTimeout);
@@ -336,7 +336,7 @@ int main(int argc, char* argv[])
                             static_cast<long long>(retry_in.count()));
                 if (!check_waiters.empty()) {
                     check_timer.stop();
-                    finish_check(sensornode::ota::Error::mqtt_unavailable);
+                    finish_check(sensornode::ota::OtaError::mqtt_unavailable);
                 }
             });
             mqtt->on_message([&](const std::string& topic, std::string_view payload, bool retained) {
@@ -346,17 +346,18 @@ int main(int argc, char* argv[])
                 if (payload.empty()) {
                     ota.offer(std::nullopt);
                 } else {
-                    std::string err;
-                    auto m = sensornode::ota::parse_manifest(payload, err);
-                    if (m) {
+                    sensornode::ota::Manifest m;
+                    const auto err = sensornode::ota::parse_manifest(payload, m);
+                    if (err == sensornode::ota::OtaError::none) {
                         ota.offer(std::move(m));
                     } else {
-                        SN_LOG_WARN("mqtt", "manifest rejected: %s topic=%s", err.c_str(), topic.c_str());
+                        SN_LOG_WARN("mqtt", "manifest rejected: %s topic=%s", sensornode::ota::error_name(err),
+                                    topic.c_str());
                     }
                 }
                 if (!check_waiters.empty()) {
                     check_timer.stop();
-                    finish_check(sensornode::ota::Error::none);
+                    finish_check(sensornode::ota::OtaError::none);
                 }
             });
 

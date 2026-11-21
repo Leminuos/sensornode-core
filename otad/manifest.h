@@ -1,5 +1,7 @@
 #pragma once
 
+#include "otad/error.h"
+
 #include <cstdint>
 #include <optional>
 #include <string>
@@ -18,8 +20,8 @@ struct Manifest {
     }
 };
 
-// Trả về nullopt và điền err nếu payload không phải manifest hợp lệ.
-std::optional<Manifest> parse_manifest(std::string_view payload, std::string& err);
+// Chỉ ghi vào out khi payload là manifest hợp lệ.
+OtaError parse_manifest(std::string_view payload, Manifest& out);
 
 // So từng cụm số theo dấu chấm, "0.10.0" > "0.9.1"; < 0, 0, > 0 như strcmp.
 int compare_versions(std::string_view a, std::string_view b);

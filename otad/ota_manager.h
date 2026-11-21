@@ -23,15 +23,15 @@ public:
     OtaManager(const OtaManager&) = delete;
     OtaManager& operator=(const OtaManager&) = delete;
 
-    // url rỗng thì cài bản available. Error::none nghĩa là đã nhận lệnh, kết quả báo qua on_change.
-    Error install(const std::string& url) { return dispatch({EventType::install, 0, url}); }
+    // url rỗng thì cài bản available. OtaError::none nghĩa là đã nhận lệnh, kết quả báo qua on_change.
+    OtaError install(const std::string& url) { return dispatch({EventType::install, 0, url}); }
 
     // Cài file client đã tải lên upload_dir. otad xoá file khi cài xong hoặc lỗi.
-    Error install_file(const std::string& path, const std::string& version);
+    OtaError install_file(const std::string& path, const std::string& version);
     void  set_upload_dir(std::string dir) { upload_dir_ = std::move(dir); }
 
     // Chỉ nhận ở done.
-    Error reboot() { return dispatch({EventType::reboot}); }
+    OtaError reboot() { return dispatch({EventType::reboot}); }
 
     void dismiss_rollback();
 
@@ -45,17 +45,17 @@ public:
     void on_change(ChangeHandler h) { on_change_ = std::move(h); }
 
 private:
-    Error dispatch(const Event& e);
+    OtaError dispatch(const Event& e);
 
     // Mỗi state một handler, xem bảng ở đầu ota_manager.cpp.
-    Error on_idle(const Event& e);
-    Error on_downloading(const Event& e);
-    Error on_installing(const Event& e);
-    Error on_done(const Event& e);
-    Error on_failed(const Event& e);
-    Error on_rebooting(const Event& e);
+    OtaError on_idle(const Event& e);
+    OtaError on_downloading(const Event& e);
+    OtaError on_installing(const Event& e);
+    OtaError on_done(const Event& e);
+    OtaError on_failed(const Event& e);
+    OtaError on_rebooting(const Event& e);
 
-    Error begin_install(const std::string& url);
+    OtaError begin_install(const std::string& url);
     void  begin_reboot();
     void  finish_install();
     void  fail_install(const std::string& error);
