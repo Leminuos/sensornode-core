@@ -31,10 +31,10 @@ using sensornode::power::PowerError;
 bool show_help    = false;
 bool show_version = false;
 
-std::vector<std::string> split_words(const std::string& s) {
-    std::istringstream in(s);
+std::vector<std::string> split_words(const std::string& text) {
+    std::istringstream in(text);
     std::vector<std::string> words;
-    for (std::string w; in >> w;) words.push_back(w);
+    for (std::string word; in >> word;) words.push_back(word);
     return words;
 }
 
@@ -158,19 +158,19 @@ int main(int argc, char* argv[])
         reboot.on_output([](const std::string& line) {
             SN_LOG_INFO("reboot", "%s", line.c_str());
         });
-        reboot.on_exit([&](const sensornode::Process::ExitStatus& st) {
-            if (st.success()) {
-                SN_LOG_NOTICE("reboot", "command finished: %s", st.describe().c_str());
+        reboot.on_exit([&](const sensornode::Process::ExitStatus& status) {
+            if (status.success()) {
+                SN_LOG_NOTICE("reboot", "command finished: %s", status.describe().c_str());
             } else {
-                SN_LOG_ERR("reboot", "command failed: %s", st.describe().c_str());
+                SN_LOG_ERR("reboot", "command failed: %s", status.describe().c_str());
             }
-            const PowerError err = st.success() ? PowerError::none : PowerError::reboot_failed;
+            const PowerError err = status.success() ? PowerError::none : PowerError::reboot_failed;
             server.send(waiting, sensornode::power::make_reboot_reply(pending, err));
         });
 
-        server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& p) {
+        server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& peer) {
             SN_LOG_INFO("ipc", "client connected cid=%" PRIu64 " pid=%d uid=%d gid=%d", id,
-                        static_cast<int>(p.pid), static_cast<int>(p.uid), static_cast<int>(p.gid));
+                        static_cast<int>(peer.pid), static_cast<int>(peer.uid), static_cast<int>(peer.gid));
             server.send(id, sensornode::power::make_hello());
             return true;
         });

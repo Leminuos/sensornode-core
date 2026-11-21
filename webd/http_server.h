@@ -45,8 +45,8 @@ public:
 private:
     friend class HttpServer;
     struct State;
-    explicit Reply(std::shared_ptr<State> st) : st_(std::move(st)) {}
-    std::shared_ptr<State> st_;
+    explicit Reply(std::shared_ptr<State> state) : state_(std::move(state)) {}
+    std::shared_ptr<State> state_;
 };
 
 struct UploadSink {
@@ -66,10 +66,10 @@ public:
         unsigned    max_connections = 32;           // Số connection đồng thời tối đa
     };
 
-    using Handler  = std::function<void(const Request&, Reply)>;
-    using SseId    = std::uint64_t;
-    using SseOpen  = std::function<void(SseId)>;
-    using UploadOpen = std::function<std::unique_ptr<UploadSink>(const Request&, Reply&)>;
+    using SseId             = std::uint64_t;
+    using RouteHandler      = std::function<void(const Request&, Reply)>;
+    using SseOpenHandler    = std::function<void(SseId)>;
+    using UploadOpenHandler = std::function<std::unique_ptr<UploadSink>(const Request&, Reply&)>;
 
     HttpServer(EventLoop& loop, Options opts);
     ~HttpServer();
@@ -77,10 +77,10 @@ public:
     HttpServer(const HttpServer&) = delete;
     HttpServer& operator=(const HttpServer&) = delete;
 
-    void route(const std::string& method, const std::string& path, Handler h);
-    void upload(const std::string& path, UploadOpen open);   // POST
+    void route(const std::string& method, const std::string& path, RouteHandler handler);
+    void upload(const std::string& path, UploadOpenHandler on_open);   // POST
 
-    void sse(const std::string& path, SseOpen on_open);
+    void sse(const std::string& path, SseOpenHandler on_open);
     void sse_send(SseId id, std::string_view event, std::string_view data);
     void sse_broadcast(std::string_view event, std::string_view data);
     std::size_t sse_count() const noexcept { return sse_.size(); }
@@ -104,10 +104,10 @@ private:
     int         epoll_fd_ = -1;
     Timer       timer_;
 
-    std::map<std::pair<std::string, std::string>, Handler> routes_;
-    std::map<std::string, UploadOpen> uploads_;
+    std::map<std::pair<std::string, std::string>, RouteHandler> routes_;
+    std::map<std::string, UploadOpenHandler> uploads_;
     std::string sse_path_;
-    SseOpen     sse_open_;
+    SseOpenHandler sse_open_;
     SseId       next_sse_ = 1;
     std::unordered_map<SseId, SseClient*> sse_;
     std::vector<std::shared_ptr<Reply::State>> suspended_;

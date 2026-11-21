@@ -10,9 +10,9 @@ class EventLoop;
 
 class Timer {
 public:
-    using Callback = std::function<void(std::uint64_t expirations)>;
+    using ExpireHandler = std::function<void(std::uint64_t expirations)>;
 
-    Timer(EventLoop& loop, Callback cb);
+    Timer(EventLoop& loop, ExpireHandler on_expire);
     ~Timer();
 
     Timer(const Timer&) = delete;
@@ -30,7 +30,7 @@ private:
     void on_readable();
 
     EventLoop& loop_;
-    Callback cb_;
+    ExpireHandler on_expire_;
     int fd_ = -1;
 };
 

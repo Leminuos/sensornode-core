@@ -253,7 +253,7 @@ void Process::close_output() {
     out_fd_ = -1;
 }
 
-void Process::reap(ExitStatus& st) {
+void Process::reap(ExitStatus& status) {
     siginfo_t info{};
 
     /* Tiến trình con chết xong vẫn để lại một bản ghi trong kernel (zombie)
@@ -262,14 +262,14 @@ void Process::reap(ExitStatus& st) {
     while (waitid(kPidfd, static_cast<id_t>(pidfd_), &info, WEXITED) < 0) {
         if (errno == EINTR) continue;   // Nếu bị ngắt (EINTR) thì thử lại.
         SN_LOG_ERR("proc", "waitid failed: %s pid=%d", log::errstr(errno).c_str(), static_cast<int>(pid_));
-        st.exited = true;
-        st.code   = -1;
+        status.exited = true;
+        status.code   = -1;
         return;
     }
 
     // con tự thoát, khi đó si_status là exit code.
-    st.exited = info.si_code == CLD_EXITED;
-    st.code   = info.si_status;
+    status.exited = info.si_code == CLD_EXITED;
+    status.code   = info.si_status;
 }
 
 void Process::on_pidfd_ready() {

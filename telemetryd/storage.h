@@ -35,7 +35,7 @@ public:
     Storage(const Storage&) = delete;
     Storage& operator=(const Storage&) = delete;
 
-    bool insert(const Sample& s);
+    bool insert(const Sample& sample);
     bool maintenance(std::int64_t now_ms, MaintenanceStats& stats);
 
     std::vector<Sample> pending(std::int64_t after_ms, std::int64_t until_ms, int limit);

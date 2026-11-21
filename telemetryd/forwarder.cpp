@@ -76,8 +76,8 @@ void Forwarder::pump() {
 }
 
 void Forwarder::on_ack(int mid) {
-    const auto it = std::find_if(inflight_.begin(), inflight_.end(),[mid](const Inflight& m) { 
-        return m.mid == mid; 
+    const auto it = std::find_if(inflight_.begin(), inflight_.end(),[mid](const Inflight& inflight) { 
+        return inflight.mid == mid; 
     });
 
     if (it == inflight_.end()) return;

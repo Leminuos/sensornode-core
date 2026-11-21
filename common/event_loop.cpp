@@ -25,7 +25,7 @@ EventLoop::EventLoop() : epfd_(epoll_create1(EPOLL_CLOEXEC)) {
     }
 }
 
-void EventLoop::add(int fd, std::uint32_t events, Callback cb) {
+void EventLoop::add(int fd, std::uint32_t events, ReadyHandler on_ready) {
     if (entries_.count(fd) != 0) {
         throw std::logic_error("EventLoop::add: fd already registered");
     }
@@ -38,7 +38,7 @@ void EventLoop::add(int fd, std::uint32_t events, Callback cb) {
         throw_errno("epoll_ctl(ADD)");
     }
 
-    entries_.emplace(fd, std::move(cb));
+    entries_.emplace(fd, std::move(on_ready));
 }
 
 void EventLoop::modify(int fd, std::uint32_t events) {
@@ -85,8 +85,8 @@ void EventLoop::run() {
             const auto it = entries_.find(fd);
             if (it == entries_.end()) continue;
 
-            const Callback cb = it->second;
-            cb(revents);
+            const ReadyHandler on_ready = it->second;
+            on_ready(revents);
         }
     }
 }

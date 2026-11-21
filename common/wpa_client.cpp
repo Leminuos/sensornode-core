@@ -43,8 +43,8 @@ WpaClient::WpaClient(EventLoop& loop, std::string ctrl_path, std::string local_d
       }),
       ping_timer_(loop, [this](std::uint64_t) {
           // wpa_supplicant khởi động lại thì monitor cũ mất, PING phát hiện để mở lại.
-          request("PING", [this](bool ok, const std::string& text) {
-              if (!ok || text.rfind("PONG", 0) != 0) lost("ping failed");
+          request("PING", [this](bool replied, const std::string& reply) {
+              if (!replied || reply.rfind("PONG", 0) != 0) lost("ping failed");
           });
       }) {}
 
@@ -142,25 +142,25 @@ void WpaClient::lost(const char* why) {
     busy_ = false;
     auto pending = std::move(queue_);
     queue_.clear();
-    for (auto& p : pending) p.cb(false, "unavailable");
+    for (auto& waiting : pending) waiting.on_reply(false, "unavailable");
     retry_timer_.start_oneshot(kRetryDelay);
 }
 
 // Hàm này gửi lệnh cmd tới wpa_supplicant và khi có kết quả thì gọi reply handler
-void WpaClient::request(std::string cmd, ReplyHandler cb, std::chrono::milliseconds timeout) {
+void WpaClient::request(std::string cmd, ReplyHandler on_reply, std::chrono::milliseconds timeout) {
     if (!up()) {
-        cb(false, "unavailable");
+        on_reply(false, "unavailable");
         return;
     }
-    queue_.push_back({std::move(cmd), std::move(cb), timeout});
+    queue_.push_back({std::move(cmd), std::move(on_reply), timeout});
     send_next();
 }
 
 // Gửi các request trong hàng đợi tới socket lệnh
 void WpaClient::send_next() {
     if (busy_ || queue_.empty() || !up()) return; // đang chờ reply, hàng rỗng hoặc chưa kết nối
-    const Pending& p = queue_.front();
-    if (::send(cmd_fd_, p.cmd.data(), p.cmd.size(), 0) < 0) {
+    const Pending& next = queue_.front();
+    if (::send(cmd_fd_, next.cmd.data(), next.cmd.size(), 0) < 0) {
         lost(std::strerror(errno));
         return;
     }
@@ -169,17 +169,17 @@ void WpaClient::send_next() {
     /* Bật hẹn giờ, nếu đến timeout mà không nhận được reply
      * thì chủ động kết thúc lệnh.
      */
-    timeout_timer_.start_oneshot(p.timeout);
+    timeout_timer_.start_oneshot(next.timeout);
 }
 
 // Kết thúc lệnh đang chờ
-void WpaClient::finish(bool ok, const std::string& text) {
+void WpaClient::finish(bool replied, const std::string& reply) {
     timeout_timer_.stop();
     busy_ = false;
     if (queue_.empty()) return;
-    ReplyHandler cb = std::move(queue_.front().cb);
+    ReplyHandler on_reply = std::move(queue_.front().on_reply);
     queue_.pop_front();
-    cb(ok, text);
+    on_reply(replied, reply);
     send_next();
 }
 

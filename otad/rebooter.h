@@ -24,7 +24,7 @@ public:
     // Lý do start() vừa thất bại. Lệnh reboot lỗi sau đó đi qua event reboot_failed.
     const std::string& error() const noexcept { return error_; }
 
-    void on_event(EventHandler h) { on_event_ = std::move(h); }
+    void on_event(EventHandler handler) { on_event_ = std::move(handler); }
 
 private:
     Process                  proc_;

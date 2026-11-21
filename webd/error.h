@@ -12,8 +12,8 @@ enum class WebError {
     auth_failed,    // sai mật khẩu Wi-Fi
 };
 
-inline const char* error_name(WebError e) {
-    switch (e) {
+inline const char* error_name(WebError error) {
+    switch (error) {
     case WebError::none:          return "";
     case WebError::unavailable:   return "unavailable";
     case WebError::timeout:       return "timeout";

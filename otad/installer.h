@@ -19,7 +19,7 @@ public:
 
     const std::string& error() const noexcept { return error_; }
 
-    void on_event(EventHandler h) { on_event_ = std::move(h); }
+    void on_event(EventHandler handler) { on_event_ = std::move(handler); }
 
 protected:
     EventHandler on_event_;

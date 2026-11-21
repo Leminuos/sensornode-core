@@ -36,24 +36,24 @@ public:
     void dismiss_rollback();
 
     // Manifest mới nhận, nullopt khi manifest bị xoá; chỉ giữ nếu mới hơn bản đang chạy.
-    void offer(std::optional<Manifest> m);
+    void offer(std::optional<Manifest> manifest);
 
     void set_force_update(bool force) noexcept { force_update_ = force; }
 
     const Snapshot& snapshot() const noexcept { return snap_; }
 
-    void on_change(ChangeHandler h) { on_change_ = std::move(h); }
+    void on_change(ChangeHandler handler) { on_change_ = std::move(handler); }
 
 private:
-    OtaError dispatch(const Event& e);
+    OtaError dispatch(const Event& event);
 
     // Mỗi state một handler, xem bảng ở đầu ota_manager.cpp.
-    OtaError on_idle(const Event& e);
-    OtaError on_downloading(const Event& e);
-    OtaError on_installing(const Event& e);
-    OtaError on_done(const Event& e);
-    OtaError on_failed(const Event& e);
-    OtaError on_rebooting(const Event& e);
+    OtaError on_idle(const Event& event);
+    OtaError on_downloading(const Event& event);
+    OtaError on_installing(const Event& event);
+    OtaError on_done(const Event& event);
+    OtaError on_failed(const Event& event);
+    OtaError on_rebooting(const Event& event);
 
     OtaError begin_install(const std::string& url);
     void  begin_reboot();
@@ -62,10 +62,10 @@ private:
     void  remove_uploaded();
     void  fail_reboot(const std::string& error);
 
-    void enter(OtaState s);
+    void enter(OtaState state);
     void update_percent(int percent);
-    void set_available(std::optional<Manifest> m);
-    void notify(OtaChange c);
+    void set_available(std::optional<Manifest> manifest);
+    void notify(OtaChange change);
 
     std::unique_ptr<Installer> installer_;
     std::unique_ptr<Rebooter>  rebooter_;

@@ -63,15 +63,15 @@ std::optional<std::chrono::milliseconds> sampling_period_of(const nlohmann::json
 }
 
 // Đọc một số nguyên dương từ chuỗi.
-bool parse_positive(const char* s, long& out) {
+bool parse_positive(const char* text, long& out) {
     errno = 0;
     char* end = nullptr;
-    const long v = std::strtol(s, &end, 10);
+    const long value = std::strtol(text, &end, 10);
 
     // strtol không báo lỗi bằng giá trị trả về
     // nên phải kiểm tra: errno (tràn số), end (rác phía sau, chuỗi rỗng), khoảng.
-    if (errno != 0 || end == s || *end != '\0' || v <= 0) return false;
-    out = v;
+    if (errno != 0 || end == text || *end != '\0' || value <= 0) return false;
+    out = value;
     return true;
 }
 
@@ -248,9 +248,9 @@ int main(int argc, char *argv[]) {
         sensornode::UnixServer server(loop, sopts);
         SN_LOG_INFO("ipc", "listening path=%s", sopts.path.c_str());
 
-        server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& p) {
+        server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& peer) {
             SN_LOG_INFO("ipc", "client connected cid=%" PRIu64 " pid=%d uid=%d gid=%d", id,
-                        static_cast<int>(p.pid), static_cast<int>(p.uid), static_cast<int>(p.gid));
+                        static_cast<int>(peer.pid), static_cast<int>(peer.uid), static_cast<int>(peer.gid));
             server.send(id, sensornode::make_hello(cfg.interval, cfg.node_id, mac, mqtt_status()));
             return true;
         });

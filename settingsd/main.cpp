@@ -137,9 +137,9 @@ int main(int argc, char* argv[])
         sensornode::UnixServer server(loop, sopts);
         SN_LOG_INFO("ipc", "listening path=%s", sopts.path.c_str());
 
-        server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& p) {
+        server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& peer) {
             SN_LOG_INFO("ipc", "client connected cid=%" PRIu64 " pid=%d uid=%d gid=%d", id,
-                        static_cast<int>(p.pid), static_cast<int>(p.uid), static_cast<int>(p.gid));
+                        static_cast<int>(peer.pid), static_cast<int>(peer.uid), static_cast<int>(peer.gid));
             server.send(id, sensornode::settings::make_hello(store));
             return true;
         });

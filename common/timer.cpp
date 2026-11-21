@@ -37,8 +37,8 @@ namespace {
     }
 } // namespace
 
-Timer::Timer(EventLoop& loop, Callback cb)
-    : loop_(loop), cb_(std::move(cb)) {
+Timer::Timer(EventLoop& loop, ExpireHandler on_expire)
+    : loop_(loop), on_expire_(std::move(on_expire)) {
 
     /* Khởi tạo timer với 3 flag:
      * + CLOCK_MONOTONIC: dùng đồng hồ monotonic. Nếu giờ hệ thống bị chỉnh, timer không bị ảnh hưởng.
@@ -112,7 +112,7 @@ void Timer::on_readable() {
         break;
     }
 
-    cb_(expirations);
+    on_expire_(expirations);
 }
 
 std::chrono::nanoseconds monotonic_now() {

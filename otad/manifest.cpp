@@ -37,9 +37,9 @@ constexpr std::size_t kMaxVersionLen = 64;
 constexpr std::size_t kMaxUrlLen     = 1024;
 
 
-bool valid_sha256(const std::string& s) {
-    return s.size() == 64 && std::all_of(s.begin(), s.end(), [](unsigned char c) {
-        return std::isxdigit(c);
+bool valid_sha256(const std::string& hex) {
+    return hex.size() == 64 && std::all_of(hex.begin(), hex.end(), [](unsigned char ch) {
+        return std::isxdigit(ch);
     });
 }
 
@@ -52,20 +52,20 @@ std::uint64_t leading_number(std::string_view part) {
     return n;
 }
 
-std::string_view next_part(std::string_view& s) {
-    const auto dot = s.find('.');
-    const std::string_view part = s.substr(0, dot);
-    s = dot == std::string_view::npos ? std::string_view{} : s.substr(dot + 1);
+std::string_view next_part(std::string_view& rest) {
+    const auto dot = rest.find('.');
+    const std::string_view part = rest.substr(0, dot);
+    rest = dot == std::string_view::npos ? std::string_view{} : rest.substr(dot + 1);
     return part;
 }
 
 } // namespace
 
-bool valid_version(const std::string& v) {
-    if (v.empty() || v.size() > kMaxVersionLen) return false;
-    if (!std::isdigit(static_cast<unsigned char>(v.front()))) return false;
-    return std::all_of(v.begin(), v.end(), [](unsigned char c) {
-        return std::isalnum(c) || c == '.' || c == '+' || c == '_' || c == '~' || c == '-';
+bool valid_version(const std::string& version) {
+    if (version.empty() || version.size() > kMaxVersionLen) return false;
+    if (!std::isdigit(static_cast<unsigned char>(version.front()))) return false;
+    return std::all_of(version.begin(), version.end(), [](unsigned char ch) {
+        return std::isalnum(ch) || ch == '.' || ch == '+' || ch == '_' || ch == '~' || ch == '-';
     });
 }
 
@@ -75,11 +75,11 @@ bool valid_url(std::string_view url) {
     return std::none_of(url.begin(), url.end(), [](unsigned char c) { return c <= 0x20 || c == 0x7f; });
 }
 
-int compare_versions(std::string_view a, std::string_view b) {
-    while (!a.empty() || !b.empty()) {
-        const auto x = leading_number(next_part(a));
-        const auto y = leading_number(next_part(b));
-        if (x != y) return x < y ? -1 : 1;
+int compare_versions(std::string_view left, std::string_view right) {
+    while (!left.empty() || !right.empty()) {
+        const auto left_number = leading_number(next_part(left));
+        const auto right_number = leading_number(next_part(right));
+        if (left_number != right_number) return left_number < right_number ? -1 : 1;
     }
     return 0;
 }

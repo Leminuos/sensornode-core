@@ -26,7 +26,7 @@ public:
         const char* describe() const { return error == WebError::rejected ? code.c_str() : error_name(error); }
     };
 
-    using Callback       = std::function<void(const Result&)>;
+    using ReplyHandler   = std::function<void(const Result&)>;
     using MessageHandler = std::function<void(const nlohmann::json& msg)>;
     using DownHandler    = std::function<void()>;
 
@@ -35,18 +35,18 @@ public:
     DaemonLink(const DaemonLink&) = delete;
     DaemonLink& operator=(const DaemonLink&) = delete;
 
-    void on_message(MessageHandler h) { on_message_ = std::move(h); }
-    void on_down(DownHandler h)       { on_down_ = std::move(h); }
+    void on_message(MessageHandler handler) { on_message_ = std::move(handler); }
+    void on_down(DownHandler handler)       { on_down_ = std::move(handler); }
     void start() { client_.start(); }
 
-    void call(nlohmann::json cmd, Callback cb, std::chrono::milliseconds timeout = std::chrono::seconds(5));
+    void call(nlohmann::json cmd, ReplyHandler on_reply, std::chrono::milliseconds timeout = std::chrono::seconds(5));
 
     bool up() const noexcept { return up_; }
     const std::string& name() const noexcept { return name_; }
 
 private:
     struct Pending {
-        Callback                 cb;
+        ReplyHandler             on_reply;
         std::chrono::nanoseconds deadline;
     };
 

@@ -129,13 +129,13 @@ Storage::Storage(const std::string& path) {
 Storage::~Storage() = default;
 
 // Ghi một sample vào bảng samles
-bool Storage::insert(const Sample& s) {
+bool Storage::insert(const Sample& sample) {
     sqlite3_stmt* st = insert_.get();
 
-    sqlite3_bind_int64(st, 1, s.ts_ms);
-    bind_reading(st, 2, s.temp_c,  !s.failed(kSht30));
-    bind_reading(st, 3, s.humi_rh, !s.failed(kSht30));
-    bind_reading(st, 4, s.lux,     !s.failed(kBh1750));
+    sqlite3_bind_int64(st, 1, sample.ts_ms);
+    bind_reading(st, 2, sample.temp_c,  !sample.failed(kSht30));
+    bind_reading(st, 3, sample.humi_rh, !sample.failed(kSht30));
+    bind_reading(st, 4, sample.lux,     !sample.failed(kBh1750));
 
     return step_done(st);
 }

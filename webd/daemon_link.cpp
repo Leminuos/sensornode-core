@@ -28,19 +28,19 @@ DaemonLink::DaemonLink(EventLoop& loop, std::string name, std::string path)
 }
 
 // Gửi một lệnh tới daemon và hẹn gọi handler khi có kết quả:  reply, timeout hoặc disconnect
-void DaemonLink::call(json cmd, Callback cb, std::chrono::milliseconds timeout) {
+void DaemonLink::call(json cmd, ReplyHandler on_reply, std::chrono::milliseconds timeout) {
     if (!up_) { // Daemon chưa sẵn sàng
-        cb({WebError::unavailable, nullptr, {}});
+        on_reply({WebError::unavailable, nullptr, {}});
         return;
     }
     const std::int64_t id = next_id_++;
     cmd["id"] = id;
     if (!client_.send(cmd.dump())) {
-        cb({WebError::unavailable, nullptr, {}});
+        on_reply({WebError::unavailable, nullptr, {}});
         return;
     }
     if (pending_.empty()) sweep_timer_.start_periodic(kSweepPeriod);
-    pending_[id] = {std::move(cb), monotonic_now() + timeout};
+    pending_[id] = {std::move(on_reply), monotonic_now() + timeout};
 }
 
 // Phân loại mỗi dòng nhận từ daemon
@@ -57,15 +57,15 @@ void DaemonLink::on_line(const std::string& line) {
 
         const auto it = pending_.find(id->get<std::int64_t>());
         if (it == pending_.end()) return;
-        Callback cb = std::move(it->second.cb);
+        ReplyHandler on_reply = std::move(it->second.on_reply);
         pending_.erase(it);
         
         if (pending_.empty()) sweep_timer_.stop();
         if (msg.value("ok", false)) {
-            cb({WebError::none, std::move(msg), {}});
+            on_reply({WebError::none, std::move(msg), {}});
         } else {
             std::string code = msg.value("error", "error");
-            cb({WebError::rejected, std::move(msg), std::move(code)});
+            on_reply({WebError::rejected, std::move(msg), std::move(code)});
         }
         return;
     }
@@ -81,9 +81,9 @@ void DaemonLink::sweep() {
             continue;
         }
         SN_LOG_WARN("ipc", "%s did not reply in time id=%lld", name_.c_str(), static_cast<long long>(it->first));
-        Callback cb = std::move(it->second.cb);
+        ReplyHandler on_reply = std::move(it->second.on_reply);
         it = pending_.erase(it);
-        cb({WebError::timeout, nullptr, {}});
+        on_reply({WebError::timeout, nullptr, {}});
     }
     if (pending_.empty()) sweep_timer_.stop();
 }
@@ -92,7 +92,7 @@ void DaemonLink::fail_all(WebError error) {
     auto pending = std::move(pending_);
     pending_.clear();
     sweep_timer_.stop();
-    for (auto& [id, p] : pending) p.cb({error, nullptr, {}});
+    for (auto& [id, p] : pending) p.on_reply({error, nullptr, {}});
 }
 
 } // namespace sensornode::web

@@ -9,13 +9,13 @@ namespace sensornode {
 
 class EventLoop {
 public:
-    using Callback = std::function<void(std::uint32_t revents)>;
+    using ReadyHandler = std::function<void(std::uint32_t revents)>;
 
     EventLoop();
     EventLoop(const EventLoop&) = delete;
     EventLoop& operator=(const EventLoop&) = delete;
 
-    void add(int fd, std::uint32_t events, Callback cb);
+    void add(int fd, std::uint32_t events, ReadyHandler on_ready);
     void modify(int fd, std::uint32_t events);
     void remove(int fd);
     void run();
@@ -24,7 +24,7 @@ public:
 private:
     int epfd_;
     bool running_ = false;
-    std::unordered_map<int, Callback> entries_;
+    std::unordered_map<int, ReadyHandler> entries_;
 };
 
 } // namespace sensornode

@@ -48,9 +48,9 @@ private:
         on_event_({progress_, percent_});
     }
 
-    void finish(const Event& e) {
+    void finish(const Event& event) {
         timer_.stop();
-        on_event_(e);
+        on_event_(event);
     }
 
     Timer     timer_;

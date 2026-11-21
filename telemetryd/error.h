@@ -15,8 +15,8 @@ enum class TelemetryError {
     mqtt_failed,
 };
 
-inline const char* error_name(TelemetryError e) {
-    switch (e) {
+inline const char* error_name(TelemetryError error) {
+    switch (error) {
     case TelemetryError::none:             return "";
     case TelemetryError::invalid_json:     return "invalid json";
     case TelemetryError::missing_cmd:      return "missing cmd";

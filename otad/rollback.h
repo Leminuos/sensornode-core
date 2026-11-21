@@ -15,7 +15,7 @@ public:
     void record(const std::string& version);
 
     // Gọi lúc khởi động. Trả về version bị rollback, marker giữ tới khi clear().
-    std::string check(const SystemStatus& st);
+    std::string check(const SystemStatus& status);
 
     void clear();
 

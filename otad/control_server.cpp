@@ -20,9 +20,9 @@ ControlServer::ControlServer(EventLoop& loop, const std::string& path, const Sys
     : server_(loop, make_options(path)), sys_(sys), ota_(ota) {
     SN_LOG_INFO("ipc", "listening path=%s", path.c_str());
 
-    server_.on_connect([this](UnixServer::ClientId id, const PeerCred& p) {
+    server_.on_connect([this](UnixServer::ClientId id, const PeerCred& peer) {
         SN_LOG_INFO("ipc", "client connected cid=%" PRIu64 " pid=%d uid=%d gid=%d", id,
-                    static_cast<int>(p.pid), static_cast<int>(p.uid), static_cast<int>(p.gid));
+                    static_cast<int>(peer.pid), static_cast<int>(peer.uid), static_cast<int>(peer.gid));
         server_.send(id, make_hello(ota_.snapshot()));
         return true;
     });
@@ -58,7 +58,7 @@ std::optional<std::string> ControlServer::execute(UnixServer::ClientId id, const
         return make_reply(cmd, OtaError::none);
     case CommandType::check:
         if (!on_check_) return make_check_reply(cmd, ota_.snapshot(), OtaError::mqtt_unavailable);
-        // Client có thể đã ngắt kết nối khi done được gọi, send() tự bỏ qua id không còn.
+        // Client có thể đã ngắt kết nối khi on_result được gọi, send() tự bỏ qua id không còn.
         on_check_([this, id, cmd](OtaError err) { server_.send(id, make_check_reply(cmd, ota_.snapshot(), err)); });
         return std::nullopt;
     }

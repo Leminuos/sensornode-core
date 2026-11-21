@@ -15,7 +15,7 @@ public:
     SwupdateInstaller(EventLoop& loop, std::string tool, std::string progress_socket)
         : proc_(loop), progress_(loop, std::move(progress_socket), on_event_), tool_(std::move(tool)) {
         proc_.on_output([this](const std::string& line) { handle_output(line); });
-        proc_.on_exit([this](const Process::ExitStatus& st) { handle_exit(st); });
+        proc_.on_exit([this](const Process::ExitStatus& status) { handle_exit(status); });
     }
 
     bool start(const std::string& url) override {
@@ -38,13 +38,13 @@ private:
         if (line.find("ERROR") != std::string::npos) last_error_ = line;
     }
 
-    void handle_exit(const Process::ExitStatus& st) {
+    void handle_exit(const Process::ExitStatus& status) {
         progress_.stop();
-        SN_LOG_INFO("swupdate", "finished: %s", st.describe().c_str());
-        if (st.success()) {
+        SN_LOG_INFO("swupdate", "finished: %s", status.describe().c_str());
+        if (status.success()) {
             on_event_({EventType::install_ok});
         } else {
-            on_event_({EventType::install_failed, 0, last_error_.empty() ? st.describe() : last_error_});
+            on_event_({EventType::install_failed, 0, last_error_.empty() ? status.describe() : last_error_});
         }
     }
 

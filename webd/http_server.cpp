@@ -45,8 +45,8 @@ const char* content_type_of(const std::string& path) {
     return "application/octet-stream";
 }
 
-std::string to_body(const nlohmann::json& j) {
-    return j.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+std::string to_body(const nlohmann::json& value) {
+    return value.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
 }
 
 } // namespace
@@ -87,15 +87,15 @@ std::string Request::arg(const std::string& key, const std::string& fallback) co
 }
 
 void Reply::send(int status, std::string body, const char* content_type) {
-    if (!st_ || st_->ready) return;
-    st_->status       = status;
-    st_->body         = std::move(body);
-    st_->content_type = content_type;
-    st_->ready        = true;
-    if (st_->suspended) {
-        st_->suspended = false;
-        MHD_resume_connection(st_->conn);
-        st_->server->kick();
+    if (!state_ || state_->ready) return;
+    state_->status       = status;
+    state_->body         = std::move(body);
+    state_->content_type = content_type;
+    state_->ready        = true;
+    if (state_->suspended) {
+        state_->suspended = false;
+        MHD_resume_connection(state_->conn);
+        state_->server->kick();
     }
 }
 
@@ -178,8 +178,8 @@ struct HttpServer::Callbacks {
         req.path   = url;
         req.body   = std::move(ctx->body);
         MHD_get_connection_values(conn, MHD_GET_ARGUMENT_KIND,
-            [](void* q, MHD_ValueKind, const char* key, const char* value) -> MHD_Result {
-                static_cast<std::map<std::string, std::string>*>(q)->emplace(key, value ? value : "");
+            [](void* query, MHD_ValueKind, const char* key, const char* value) -> MHD_Result {
+                static_cast<std::map<std::string, std::string>*>(query)->emplace(key, value ? value : "");
                 return MHD_YES;
             }, &req.query);
 
@@ -211,19 +211,20 @@ struct HttpServer::Callbacks {
     }
 
     // Sau khi handler chạy, gửi ngay nếu đã có response, hoặc suspend connection để chờ. Đây
-    static MHD_Result wait_or_queue(HttpServer* self, MHD_Connection* conn, const std::shared_ptr<Reply::State>& st) {
-        if (st->ready) {
-            st->sent = true;
-            return self->queue(conn, st->status, st->body, st->content_type) ? MHD_YES : MHD_NO;
+    static MHD_Result wait_or_queue(HttpServer* self, MHD_Connection* conn,
+                                    const std::shared_ptr<Reply::State>& state) {
+        if (state->ready) {
+            state->sent = true;
+            return self->queue(conn, state->status, state->body, state->content_type) ? MHD_YES : MHD_NO;
         }
-        st->suspended = true;
-        self->suspended_.push_back(st);
+        state->suspended = true;
+        self->suspended_.push_back(state);
         MHD_suspend_connection(conn);
         return MHD_YES;
     }
 
     static bool open_upload(HttpServer* self, MHD_Connection* conn, Context& ctx, const char* url,
-                            const UploadOpen& open) {
+                            const UploadOpenHandler& on_open) {
         Request req;
         req.method = "POST";
         req.path   = url;
@@ -235,7 +236,7 @@ struct HttpServer::Callbacks {
         st->conn   = conn;
         ctx.reply  = st;
         Reply reply(st);
-        ctx.sink = open(req, reply);
+        ctx.sink = on_open(req, reply);
         if (ctx.sink) return true;
         // Từ chối ngay khi mới có header, phần body còn lại bị bỏ qua.
         ctx.dispatched = true;
@@ -339,15 +340,15 @@ HttpServer::~HttpServer() {
     MHD_stop_daemon(daemon_);
 }
 
-void HttpServer::route(const std::string& method, const std::string& path, Handler h) {
-    routes_[{method, path}] = std::move(h);
+void HttpServer::route(const std::string& method, const std::string& path, RouteHandler handler) {
+    routes_[{method, path}] = std::move(handler);
 }
 
-void HttpServer::upload(const std::string& path, UploadOpen open) {
-    uploads_[path] = std::move(open);
+void HttpServer::upload(const std::string& path, UploadOpenHandler on_open) {
+    uploads_[path] = std::move(on_open);
 }
 
-void HttpServer::sse(const std::string& path, SseOpen on_open) {
+void HttpServer::sse(const std::string& path, SseOpenHandler on_open) {
     sse_path_ = path;
     sse_open_ = std::move(on_open);
 }

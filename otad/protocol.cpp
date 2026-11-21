@@ -8,17 +8,17 @@ using nlohmann::json;
 
 namespace {
 
-std::string to_line(const json& j) {
-    return j.dump(-1, ' ', false, json::error_handler_t::replace);
+std::string to_line(const json& message) {
+    return message.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 template <typename T>
-json or_null(const std::optional<T>& v) {
-    return v ? json(*v) : json(nullptr);
+json or_null(const std::optional<T>& value) {
+    return value ? json(*value) : json(nullptr);
 }
 
-const char* change_name(OtaChange c) {
-    switch (c) {
+const char* change_name(OtaChange change) {
+    switch (change) {
     case OtaChange::state:     return "state";
     case OtaChange::progress:  return "progress";
     case OtaChange::available: return "available";
@@ -27,54 +27,54 @@ const char* change_name(OtaChange c) {
     return "unknown";
 }
 
-json status_to_json(const SystemStatus& st) {
+json status_to_json(const SystemStatus& status) {
     json errors = json::array();
-    for (const auto& e : st.errors) {
+    for (const auto& e : status.errors) {
         errors.push_back({{"source", e.source}, {"error", e.message}});
     }
 
     return {
-        {"sw_version",   or_null(st.sw_version)},
-        {"running_slot", or_null(st.running_slot)},
-        {"active_slot",  or_null(st.active_slot)},
-        {"ustate",       or_null(st.ustate)},
-        {"boot_count",   or_null(st.boot_count)},
-        {"boot_limit",   or_null(st.boot_limit)},
+        {"sw_version",   or_null(status.sw_version)},
+        {"running_slot", or_null(status.running_slot)},
+        {"active_slot",  or_null(status.active_slot)},
+        {"ustate",       or_null(status.ustate)},
+        {"boot_count",   or_null(status.boot_count)},
+        {"boot_limit",   or_null(status.boot_limit)},
         {"errors",       std::move(errors)},
     };
 }
 
-json manifest_to_json(const std::optional<Manifest>& m) {
-    if (!m) return nullptr;
+json manifest_to_json(const std::optional<Manifest>& manifest) {
+    if (!manifest) return nullptr;
     return {
-        {"version", m->version},
-        {"url",     m->url},
-        {"size",    or_null(m->size)},
-        {"sha256",  m->sha256.empty() ? json(nullptr) : json(m->sha256)},
+        {"version", manifest->version},
+        {"url",     manifest->url},
+        {"size",    or_null(manifest->size)},
+        {"sha256",  manifest->sha256.empty() ? json(nullptr) : json(manifest->sha256)},
     };
 }
 
-json ota_to_json(const Snapshot& s) {
-    const bool running = s.state == OtaState::downloading || s.state == OtaState::installing;
-    const bool has_percent = running || s.state == OtaState::done || s.state == OtaState::rebooting;
+json ota_to_json(const Snapshot& snapshot) {
+    const bool running = snapshot.state == OtaState::downloading || snapshot.state == OtaState::installing;
+    const bool has_percent = running || snapshot.state == OtaState::done || snapshot.state == OtaState::rebooting;
 
     return {
-        {"state",       state_name(s.state)},
-        {"percent",     has_percent ? json(s.percent) : json(nullptr)},
-        {"url",         s.url.empty() ? json(nullptr) : json(s.url)},
-        {"error",       s.error.empty() ? json(nullptr) : json(s.error)},
-        {"failed_in",   s.failed_in.empty() ? json(nullptr) : json(s.failed_in)},
-        {"source",      s.source.empty() ? json(nullptr) : json(s.source)},
-        {"version",     s.version.empty() ? json(nullptr) : json(s.version)},
-        {"rolled_back", s.rolled_back.empty() ? json(nullptr) : json(s.rolled_back)},
-        {"available",   manifest_to_json(s.available)},
+        {"state",       state_name(snapshot.state)},
+        {"percent",     has_percent ? json(snapshot.percent) : json(nullptr)},
+        {"url",         snapshot.url.empty() ? json(nullptr) : json(snapshot.url)},
+        {"error",       snapshot.error.empty() ? json(nullptr) : json(snapshot.error)},
+        {"failed_in",   snapshot.failed_in.empty() ? json(nullptr) : json(snapshot.failed_in)},
+        {"source",      snapshot.source.empty() ? json(nullptr) : json(snapshot.source)},
+        {"version",     snapshot.version.empty() ? json(nullptr) : json(snapshot.version)},
+        {"rolled_back", snapshot.rolled_back.empty() ? json(nullptr) : json(snapshot.rolled_back)},
+        {"available",   manifest_to_json(snapshot.available)},
     };
 }
 
-Command reject(Command c, OtaError err) {
-    c.type  = CommandType::invalid;
-    c.error = err;
-    return c;
+Command reject(Command command, OtaError err) {
+    command.type  = CommandType::invalid;
+    command.error = err;
+    return command;
 }
 
 } // namespace

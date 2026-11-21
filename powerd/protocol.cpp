@@ -6,8 +6,8 @@ using nlohmann::json;
 
 namespace {
 
-std::string to_line(const json& j) {
-    return j.dump(-1, ' ', false, json::error_handler_t::replace);
+std::string to_line(const json& message) {
+    return message.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
 json error_reply(json reply, PowerError err) {

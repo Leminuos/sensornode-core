@@ -19,7 +19,8 @@ class EventLoop;
  */
 class WpaClient {
 public:
-    using ReplyHandler = std::function<void(bool ok, const std::string& text)>;
+    // replied là false khi timeout hoặc mất kết nối, lúc đó reply là lý do lỗi.
+    using ReplyHandler = std::function<void(bool replied, const std::string& reply)>;
     using EventHandler = std::function<void(const std::string& event)>;
 
     /* ctrl_path: socket của interface, vd /run/wpa_supplicant/wlan0.
@@ -31,17 +32,17 @@ public:
     WpaClient(const WpaClient&) = delete;
     WpaClient& operator=(const WpaClient&) = delete;
 
-    void on_event(EventHandler h) { on_event_ = std::move(h); }
+    void on_event(EventHandler handler) { on_event_ = std::move(handler); }
     void start();
 
     bool up() const noexcept { return cmd_fd_ >= 0 && ev_fd_ >= 0; }
 
-    void request(std::string cmd, ReplyHandler cb, std::chrono::milliseconds timeout = std::chrono::seconds(3));
+    void request(std::string cmd, ReplyHandler on_reply, std::chrono::milliseconds timeout = std::chrono::seconds(3));
 
 private:
     struct Pending {
         std::string              cmd;
-        ReplyHandler             cb;
+        ReplyHandler             on_reply;
         std::chrono::milliseconds timeout;
     };
 
@@ -50,7 +51,7 @@ private:
     void try_open();
     void lost(const char* why);
     void send_next();
-    void finish(bool ok, const std::string& text);
+    void finish(bool replied, const std::string& reply);
     void on_cmd_readable();
     void on_event_readable();
 

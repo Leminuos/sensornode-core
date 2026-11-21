@@ -25,8 +25,8 @@
 
 namespace sensornode::ota {
 
-const char* state_name(OtaState s) {
-    switch (s) {
+const char* state_name(OtaState state) {
+    switch (state) {
     case OtaState::idle:        return "idle";
     case OtaState::downloading: return "downloading";
     case OtaState::installing:  return "installing";
@@ -50,25 +50,25 @@ OtaManager::OtaManager(std::unique_ptr<Installer> installer, std::unique_ptr<Reb
     }
     snap_.rolled_back = marker_.check(status);
 
-    installer_->on_event([this](const Event& e) { dispatch(e); });
-    rebooter_->on_event([this](const Event& e) { dispatch(e); });
+    installer_->on_event([this](const Event& event) { dispatch(event); });
+    rebooter_->on_event([this](const Event& event) { dispatch(event); });
 }
 
-OtaError OtaManager::dispatch(const Event& e) {
+OtaError OtaManager::dispatch(const Event& event) {
     switch (snap_.state) {
-    case OtaState::idle:        return on_idle(e);
-    case OtaState::downloading: return on_downloading(e);
-    case OtaState::installing:  return on_installing(e);
-    case OtaState::done:        return on_done(e);
-    case OtaState::failed:      return on_failed(e);
-    case OtaState::rebooting:   return on_rebooting(e);
+    case OtaState::idle:        return on_idle(event);
+    case OtaState::downloading: return on_downloading(event);
+    case OtaState::installing:  return on_installing(event);
+    case OtaState::done:        return on_done(event);
+    case OtaState::failed:      return on_failed(event);
+    case OtaState::rebooting:   return on_rebooting(event);
     }
     return OtaError::none;
 }
 
-OtaError OtaManager::on_idle(const Event& e) {
-    switch (e.type) {
-    case EventType::install: return begin_install(e.text);
+OtaError OtaManager::on_idle(const Event& event) {
+    switch (event.type) {
+    case EventType::install: return begin_install(event.text);
     case EventType::reboot:  return OtaError::no_update_installed;
     case EventType::download_progress:
     case EventType::install_progress:
@@ -80,23 +80,23 @@ OtaError OtaManager::on_idle(const Event& e) {
     return OtaError::none;
 }
 
-OtaError OtaManager::on_downloading(const Event& e) {
-    switch (e.type) {
+OtaError OtaManager::on_downloading(const Event& event) {
+    switch (event.type) {
     case EventType::install:
     case EventType::reboot:
         return OtaError::busy;
     case EventType::download_progress:
-        update_percent(e.percent);
+        update_percent(event.percent);
         break;
     case EventType::install_progress:
-        snap_.percent = std::clamp(e.percent, 0, 100);
+        snap_.percent = std::clamp(event.percent, 0, 100);
         enter(OtaState::installing);
         break;
     case EventType::install_ok:
         finish_install();
         break;
     case EventType::install_failed:
-        fail_install(e.text);
+        fail_install(event.text);
         break;
     case EventType::reboot_failed:
         break;
@@ -104,19 +104,19 @@ OtaError OtaManager::on_downloading(const Event& e) {
     return OtaError::none;
 }
 
-OtaError OtaManager::on_installing(const Event& e) {
-    switch (e.type) {
+OtaError OtaManager::on_installing(const Event& event) {
+    switch (event.type) {
     case EventType::install:
     case EventType::reboot:
         return OtaError::busy;
     case EventType::install_progress:
-        update_percent(e.percent);
+        update_percent(event.percent);
         break;
     case EventType::install_ok:
         finish_install();
         break;
     case EventType::install_failed:
-        fail_install(e.text);
+        fail_install(event.text);
         break;
     case EventType::download_progress:
     case EventType::reboot_failed:
@@ -125,8 +125,8 @@ OtaError OtaManager::on_installing(const Event& e) {
     return OtaError::none;
 }
 
-OtaError OtaManager::on_done(const Event& e) {
-    switch (e.type) {
+OtaError OtaManager::on_done(const Event& event) {
+    switch (event.type) {
     case EventType::install:
         return OtaError::reboot_pending;
     case EventType::reboot:
@@ -142,18 +142,18 @@ OtaError OtaManager::on_done(const Event& e) {
     return OtaError::none;
 }
 
-OtaError OtaManager::on_failed(const Event& e) {
-    return on_idle(e);
+OtaError OtaManager::on_failed(const Event& event) {
+    return on_idle(event);
 }
 
-OtaError OtaManager::on_rebooting(const Event& e) {
-    switch (e.type) {
+OtaError OtaManager::on_rebooting(const Event& event) {
+    switch (event.type) {
     case EventType::install:
         return OtaError::reboot_pending;
     case EventType::reboot:
         return OtaError::already_rebooting;
     case EventType::reboot_failed:
-        fail_reboot(e.text);
+        fail_reboot(event.text);
         break;
     case EventType::download_progress:
     case EventType::install_progress:
@@ -246,9 +246,9 @@ void OtaManager::fail_reboot(const std::string& error) {
     enter(OtaState::done);
 }
 
-void OtaManager::enter(OtaState s) {
-    snap_.state = s;
-    SN_LOG_INFO("ota", "state=%s", state_name(s));
+void OtaManager::enter(OtaState state) {
+    snap_.state = state;
+    SN_LOG_INFO("ota", "state=%s", state_name(state));
     notify(OtaChange::state);
 }
 
@@ -260,26 +260,26 @@ void OtaManager::update_percent(int percent) {
     notify(OtaChange::progress);
 }
 
-void OtaManager::offer(std::optional<Manifest> m) {
-    if (m && force_update_) {
+void OtaManager::offer(std::optional<Manifest> manifest) {
+    if (manifest && force_update_) {
         SN_LOG_INFO("ota", "manifest accepted (force-update) version=%s running=%s",
-                    m->version.c_str(), running_version_ ? running_version_->c_str() : "?");
-    } else if (m) {
+                    manifest->version.c_str(), running_version_ ? running_version_->c_str() : "?");
+    } else if (manifest) {
         if (!running_version_) {
-            SN_LOG_WARN("ota", "manifest ignored: running version unknown version=%s", m->version.c_str());
-            m.reset();
-        } else if (compare_versions(m->version, *running_version_) <= 0) {
+            SN_LOG_WARN("ota", "manifest ignored: running version unknown version=%s", manifest->version.c_str());
+            manifest.reset();
+        } else if (compare_versions(manifest->version, *running_version_) <= 0) {
             SN_LOG_INFO("ota", "manifest not newer version=%s running=%s",
-                        m->version.c_str(), running_version_->c_str());
-            m.reset();
+                        manifest->version.c_str(), running_version_->c_str());
+            manifest.reset();
         }
     }
-    set_available(std::move(m));
+    set_available(std::move(manifest));
 }
 
-void OtaManager::set_available(std::optional<Manifest> m) {
-    if (m == snap_.available) return;
-    snap_.available = std::move(m);
+void OtaManager::set_available(std::optional<Manifest> manifest) {
+    if (manifest == snap_.available) return;
+    snap_.available = std::move(manifest);
     if (snap_.available) {
         SN_LOG_NOTICE("ota", "update available version=%s url=%s", snap_.available->version.c_str(),
                       log::quote(snap_.available->url).c_str());
@@ -289,8 +289,8 @@ void OtaManager::set_available(std::optional<Manifest> m) {
     notify(OtaChange::available);
 }
 
-void OtaManager::notify(OtaChange c) {
-    if (on_change_) on_change_(c, snap_);
+void OtaManager::notify(OtaChange change) {
+    if (on_change_) on_change_(change, snap_);
 }
 
 } // namespace sensornode::ota

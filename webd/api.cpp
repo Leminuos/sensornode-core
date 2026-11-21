@@ -62,28 +62,28 @@ const char* core_key(const std::string& web) {
  */
 json dim_to_web(const json& minutes) {
     if (!minutes.is_number_integer()) return nullptr;
-    const int m = minutes.get<int>();
-    return m <= 0 ? std::string("off") : std::to_string(m) + "m";
+    const int count = minutes.get<int>();
+    return count <= 0 ? std::string("off") : std::to_string(count) + "m";
 }
 
-json dim_to_core(const json& v) {
-    if (v == "off") return 0;
-    if (v == "1m")  return 1;
-    if (v == "5m")  return 5;
-    if (v == "15m") return 15;
+json dim_to_core(const json& web_value) {
+    if (web_value == "off") return 0;
+    if (web_value == "1m")  return 1;
+    if (web_value == "5m")  return 5;
+    if (web_value == "15m") return 15;
     return nullptr;
 }
 
 // Transalte chuỗi lỗi của daemon thành HTTP status thống nhất
-bool busy_error(const std::string& e) {
-    return e == "busy" || e == "reboot pending" || e == "trial boot" || e == "already rebooting" ||
-           e == "no update installed";
+bool busy_error(const std::string& code) {
+    return code == "busy" || code == "reboot pending" || code == "trial boot" || code == "already rebooting" ||
+           code == "no update installed";
 }
 
-void reply_daemon_error(Reply& reply, const DaemonLink::Result& r) {
-    if (r.error != WebError::rejected)  reply.error(503, "daemon_unavailable");
-    else if (busy_error(r.code))        reply.error(409, "busy");
-    else if (r.code == "invalid value") reply.error(400, "invalid_value");
+void reply_daemon_error(Reply& reply, const DaemonLink::Result& result) {
+    if (result.error != WebError::rejected)  reply.error(503, "daemon_unavailable");
+    else if (busy_error(result.code))        reply.error(409, "busy");
+    else if (result.code == "invalid value") reply.error(400, "invalid_value");
     else                                reply.error(400, "bad_request");
 }
 
@@ -109,48 +109,53 @@ void reply_daemon_error(Reply& reply, const DaemonLink::Result& r) {
 std::string swu_version(const std::string& head) {
     if (head.size() < 110 || head.compare(0, 6, "070701") != 0) return {}; // không phải cpio newc
     
-    const auto hex = [&](std::size_t off) { return std::strtoul(head.substr(off, 8).c_str(), nullptr, 16); };
+    const auto hex_field = [&](std::size_t offset) {
+        return std::strtoul(head.substr(offset, 8).c_str(), nullptr, 16);
+    };
     
-    const std::size_t size = hex(54), namesize = hex(94);
+    const std::size_t size = hex_field(54), namesize = hex_field(94);
     if (namesize < 1 || head.compare(110, namesize - 1, "sw-description") != 0) return {};
-    const std::size_t off = (110 + namesize + 3) / 4 * 4;
+    const std::size_t data_offset = (110 + namesize + 3) / 4 * 4;
 
-    if (off >= head.size()) return {};
-    const std::string desc = head.substr(off, size);
+    if (data_offset >= head.size()) return {};
+    const std::string description = head.substr(data_offset, size);
 
-    const auto key = desc.find("version");
+    const auto key = description.find("version");
     if (key == std::string::npos) return "?";   // không tìm thấy
-    const auto q1 = desc.find('"', key);
-    const auto q2 = q1 == std::string::npos ? q1 : desc.find('"', q1 + 1);
-    if (q2 == std::string::npos) return "?";
-    return desc.substr(q1 + 1, q2 - q1 - 1);
+    const auto open_quote  = description.find('"', key);
+    const auto close_quote = open_quote == std::string::npos ? open_quote : description.find('"', open_quote + 1);
+    if (close_quote == std::string::npos) return "?";
+    return description.substr(open_quote + 1, close_quote - open_quote - 1);
 }
 
 // Kiểm tra version có hợp lệ không trước khi gửi cho otad.
-bool valid_version(const std::string& v) {
-    if (v.empty() || v.size() > 64 || !std::isdigit(static_cast<unsigned char>(v.front()))) return false;
-    return std::all_of(v.begin(), v.end(), [](unsigned char c) { return std::isalnum(c) || std::strchr(".+_~-", c); });
+bool valid_version(const std::string& version) {
+    if (version.empty() || version.size() > 64) return false;
+    if (!std::isdigit(static_cast<unsigned char>(version.front()))) return false;
+    return std::all_of(version.begin(), version.end(),
+                       [](unsigned char ch) { return std::isalnum(ch) || std::strchr(".+_~-", ch); });
 }
 
 // Phân loại nguồn log để lọc trên web
 const char* source_of(const json& entry) {
     const std::string unit = entry.value("_SYSTEMD_UNIT", "");
     if (unit.find("otad") != std::string::npos) return "ota";
-    const json& m = entry.contains("MESSAGE") ? entry["MESSAGE"] : json();
-    const std::string msg = m.is_string() ? m.get<std::string>() : std::string();
+    const json& message = entry.contains("MESSAGE") ? entry["MESSAGE"] : json();
+    const std::string msg = message.is_string() ? message.get<std::string>() : std::string();
     if (msg.rfind("mqtt:", 0) == 0 || msg.rfind("forward:", 0) == 0) return "mqtt";
     return "sensor";
 }
 
-std::string message_of(const json& m) {
-    if (m.is_string()) return m.get<std::string>();
-    std::string s;
-    if (m.is_array()) {
-        for (const auto& b : m) {
-            if (b.is_number_integer()) s.push_back(static_cast<char>(b.get<int>()));
+// journald ghi MESSAGE dạng mảng byte khi nội dung không phải UTF-8 hợp lệ.
+std::string message_of(const json& message) {
+    if (message.is_string()) return message.get<std::string>();
+    std::string text;
+    if (message.is_array()) {
+        for (const auto& byte : message) {
+            if (byte.is_number_integer()) text.push_back(static_cast<char>(byte.get<int>()));
         }
     }
-    return s;
+    return text;
 }
 
 } // namespace
@@ -173,12 +178,12 @@ Api::Api(EventLoop& loop, HttpServer& http, History& history, Daemons daemons, O
     network_ = read_network(opts_.paths);
     time_    = read_time();
 
-    d_.telemetry.on_message([this](const json& m) { on_telemetry(m); });
-    d_.settings.on_message([this](const json& m) { on_settings(m); });
-    d_.ota.on_message([this](const json& m) { on_ota(m); });
-    for (DaemonLink* l : {&d_.telemetry, &d_.settings, &d_.ota, &d_.power}) {
-        l->on_down([this, l]() {
-            SN_LOG_WARN("ipc", "%s went away", l->name().c_str());
+    d_.telemetry.on_message([this](const json& msg) { on_telemetry(msg); });
+    d_.settings.on_message([this](const json& msg) { on_settings(msg); });
+    d_.ota.on_message([this](const json& msg) { on_ota(msg); });
+    for (DaemonLink* link : {&d_.telemetry, &d_.settings, &d_.ota, &d_.power}) {
+        link->on_down([this, link]() {
+            SN_LOG_WARN("ipc", "%s went away", link->name().c_str());
             emit_state();
         });
     }
@@ -187,7 +192,7 @@ Api::Api(EventLoop& loop, HttpServer& http, History& history, Daemons daemons, O
 
 // Bắt đầu kết nối với daemon và bật các timer định kỳ.
 void Api::start() {
-    for (DaemonLink* l : {&d_.telemetry, &d_.settings, &d_.ota, &d_.power}) l->start();
+    for (DaemonLink* link : {&d_.telemetry, &d_.settings, &d_.ota, &d_.power}) link->start();
     if (network_["wifi"].is_object()) d_.wifi.start();
     poll_timer_.start_periodic(kPollPeriod);
     ping_timer_.start_periodic(kPingPeriod);
@@ -196,19 +201,19 @@ void Api::start() {
 json Api::web_settings() const {
     if (!settings_.is_object()) return nullptr;
     json out = json::object();
-    for (const auto& [k, v] : settings_.items()) {
-        const char* w = web_key(k);
-        if (!w) continue;
-        out[w] = k == "auto_dim_min" ? dim_to_web(v) : v;
+    for (const auto& [key, value] : settings_.items()) {
+        const char* web = web_key(key);
+        if (!web) continue;
+        out[web] = key == "auto_dim_min" ? dim_to_web(value) : value;
     }
     return out;
 }
 
 json Api::web_ota() const {
     if (!ota_.is_object()) return nullptr;
-    const std::string st = ota_.value("state", "idle");
+    const std::string state = ota_.value("state", "idle");
     return {
-        {"state",     st},
+        {"state",     state},
         {"percent",   ota_.value("percent", json())},
         {"url",       ota_.value("url", json())},
         {"error",     ota_.value("error", json())},
@@ -221,9 +226,9 @@ json Api::web_ota() const {
 
 json Api::web_rollback() const {
     if (!ota_.is_object()) return nullptr;
-    const json& v = ota_.contains("rolled_back") ? ota_["rolled_back"] : json();
-    if (!v.is_string()) return nullptr;
-    return {{"version", v}};
+    const json& version = ota_.contains("rolled_back") ? ota_["rolled_back"] : json();
+    if (!version.is_string()) return nullptr;
+    return {{"version", version}};
 }
 
 json Api::web_telemetry() const {
@@ -273,18 +278,18 @@ void Api::on_telemetry(const json& msg) {
                  {"port", broker.is_object() ? broker.value("port", json()) : json()},
                  {"last_publish_ts", msg.value("last_publish_ts", json())},
                  {"queued", msg.value("queued", json())}};
-        d_.telemetry.call({{"cmd", "get_latest"}}, [this](const DaemonLink::Result& r) {
-            if (r.ok() && r.reply.contains("sample")) {
-                latest_ = r.reply["sample"];
+        d_.telemetry.call({{"cmd", "get_latest"}}, [this](const DaemonLink::Result& result) {
+            if (result.ok() && result.reply.contains("sample")) {
+                latest_ = result.reply["sample"];
                 update_sensors(latest_);
             }
             emit_state();
         });
         emit_state();
     } else if (type == "sample") {
-        json s = msg;
-        s.erase("type");
-        latest_ = s;
+        json sample = msg;
+        sample.erase("type");
+        latest_ = sample;
         if (update_sensors(latest_)) emit("telemetry", web_telemetry());
         emit("sample", latest_);
     } else if (type == "interval") {
@@ -307,7 +312,7 @@ bool Api::update_sensors(const json& sample) {
     bool changed = false;
     const std::int64_t ts = sample.value("ts", std::int64_t{0});
     for (const auto& [id, column] : kSensors) {
-        json& s = sensors_[id];
+        json& sensor = sensors_[id];
 
         // Mỗi cảm biến được đại diện bởi một cột trong sample
         const bool ok = sample.contains(column) && !sample[column].is_null();
@@ -315,19 +320,19 @@ bool Api::update_sensors(const json& sample) {
 
         // Cảm biến lỗi thì telemetryd ghi null vào cột đó và thêm mục vào errors.
         if (sample.contains("errors")) {
-            for (const auto& e : sample["errors"]) {
-                if (e.value("sensor", "") == id) error = e.value("error", json());
+            for (const auto& entry : sample["errors"]) {
+                if (entry.value("sensor", "") == id) error = entry.value("error", json());
             }
         }
 
-        if (s["ok"] != ok || s["error"] != error) changed = true;
-        s["ok"]    = ok;
-        s["error"] = error;
+        if (sensor["ok"] != ok || sensor["error"] != error) changed = true;
+        sensor["ok"]    = ok;
+        sensor["error"] = error;
         if (ok) {
-            s["last_ok_ts"] = ts;
-        } else if (s["last_ok_ts"].is_null()) {
+            sensor["last_ok_ts"] = ts;
+        } else if (sensor["last_ok_ts"].is_null()) {
             const auto last = history_.last_ok(column);
-            if (last && *last > 0) s["last_ok_ts"] = *last;
+            if (last && *last > 0) sensor["last_ok_ts"] = *last;
         }
     }
     return changed;
@@ -341,9 +346,9 @@ void Api::on_settings(const json& msg) {
     } else if (type == "changed") {
         settings_ = msg.value("settings", settings_);
         json keys = json::array();
-        for (const auto& k : msg.value("keys", json::array())) {
-            if (!k.is_string()) continue;
-            if (const char* w = web_key(k.get<std::string>())) keys.push_back(w);
+        for (const auto& key : msg.value("keys", json::array())) {
+            if (!key.is_string()) continue;
+            if (const char* web = web_key(key.get<std::string>())) keys.push_back(web);
         }
         if (!keys.empty()) {
             emit("settings", {{"settings", web_settings()}, {"changed", keys}, {"source", msg.value("source", json())}});
@@ -375,11 +380,11 @@ void Api::publish_network(json net) {
 }
 
 void Api::refresh_system() {
-    d_.ota.call({{"cmd", "status"}}, [this](const DaemonLink::Result& r) {
-        if (r.ok()) {
-            system_ = r.reply.value("system", system_);
+    d_.ota.call({{"cmd", "status"}}, [this](const DaemonLink::Result& result) {
+        if (result.ok()) {
+            system_ = result.reply.value("system", system_);
             if (system_.is_object()) system_.erase("errors");
-            ota_ = r.reply.value("ota", ota_);
+            ota_ = result.reply.value("ota", ota_);
         }
         emit("ota", ota_event());
     });
@@ -390,20 +395,20 @@ void Api::poll_system() {
     json net = read_network(opts_.paths);
     // Tên mạng, tín hiệu, bảo mật chỉ wpa_supplicant biết.
     if (net["wifi"].is_object() && d_.wifi.available()) {
-        d_.wifi.status([this, net](const json& st) mutable {
-            if (st.is_object()) {
-                json& w = net["wifi"];
-                w["connected"] = st["connected"].get<bool>() && w["connected"].get<bool>();
-                for (const char* k : {"ssid", "signal_dbm", "security"}) w[k] = st[k];
+        d_.wifi.status([this, net](const json& wifi_status) mutable {
+            if (wifi_status.is_object()) {
+                json& wifi = net["wifi"];
+                wifi["connected"] = wifi_status["connected"].get<bool>() && wifi["connected"].get<bool>();
+                for (const char* key : {"ssid", "signal_dbm", "security"}) wifi[key] = wifi_status[key];
             }
             publish_network(std::move(net));
         });
     } else {
         publish_network(std::move(net));
     }
-    json t = read_time();
-    if (t != time_) {
-        time_ = std::move(t);
+    json now_time = read_time();
+    if (now_time != time_) {
+        time_ = std::move(now_time);
         emit("time", time_);
     }
 }
@@ -414,66 +419,75 @@ void Api::routes() {
         http_.sse_send(id, "state", state().dump(-1, ' ', false, json::error_handler_t::replace));
     });
 
-    http_.route("GET", "/api/state", [this](const Request&, Reply r) { r.json(200, state()); });
-    http_.route("GET", "/api/history", [this](const Request& q, Reply r) { history(q, std::move(r)); });
-    http_.route("GET", "/api/export", [this](const Request& q, Reply r) { export_rows(q, std::move(r)); });
-    http_.route("GET", "/api/logs", [this](const Request& q, Reply r) { logs(q, std::move(r)); });
-    http_.route("GET", "/api/system", [this](const Request&, Reply r) {
-        json res = read_resources(opts_.paths);
-        res["uptime_s"] = (wall_ms() - boot_time_ms()) / 1000;
-        res["kernel"]   = device_["kernel"];
-        r.json(200, res);
+    http_.route("GET", "/api/state", [this](const Request&, Reply reply) { reply.json(200, state()); });
+    http_.route("GET", "/api/history", [this](const Request& req, Reply reply) { history(req, std::move(reply)); });
+    http_.route("GET", "/api/export", [this](const Request& req, Reply reply) { export_rows(req, std::move(reply)); });
+    http_.route("GET", "/api/logs", [this](const Request& req, Reply reply) { logs(req, std::move(reply)); });
+    http_.route("GET", "/api/system", [this](const Request&, Reply reply) {
+        json resources = read_resources(opts_.paths);
+        resources["uptime_s"] = (wall_ms() - boot_time_ms()) / 1000;
+        resources["kernel"]   = device_["kernel"];
+        reply.json(200, resources);
     });
 
-    http_.route("PUT", "/api/settings", [this](const Request& q, Reply r) { put_settings(q, std::move(r)); });
-    http_.route("POST", "/api/settings/reset", [this](const Request&, Reply r) { reset_settings(std::move(r)); });
+    http_.route("PUT", "/api/settings", [this](const Request& req, Reply reply) {
+        put_settings(req, std::move(reply));
+    });
+    http_.route("POST", "/api/settings/reset", [this](const Request&, Reply reply) {
+        reset_settings(std::move(reply));
+    });
 
-    http_.route("POST", "/api/ota/check", [this](const Request&, Reply r) {
-        d_.ota.call({{"cmd", "check"}}, [this, r](const DaemonLink::Result& res) mutable {
-            const char* result = !res.ok() ? "failed" : res.reply.value("available", json()).is_null() ? "latest" : "available";
-            r.json(200, {{"result", result}, {"at", wall_ms()}});
+    http_.route("POST", "/api/ota/check", [this](const Request&, Reply reply) {
+        d_.ota.call({{"cmd", "check"}}, [this, reply](const DaemonLink::Result& result) mutable {
+            const char* outcome = "failed";
+            if (result.ok()) outcome = result.reply.value("available", json()).is_null() ? "latest" : "available";
+            reply.json(200, {{"result", outcome}, {"at", wall_ms()}});
         }, 10s);
     });
-    http_.route("POST", "/api/ota/install", [this](const Request& q, Reply r) {
-        const json body = json::parse(q.body.empty() ? "{}" : q.body, nullptr, false);
-        if (!body.is_object()) return r.error(400, "bad_request");
+    http_.route("POST", "/api/ota/install", [this](const Request& req, Reply reply) {
+        const json body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
+        if (!body.is_object()) return reply.error(400, "bad_request");
         json cmd = {{"cmd", "install"}};
         if (body.contains("url")) {
-            if (!body["url"].is_string()) return r.error(400, "bad_request");
+            if (!body["url"].is_string()) return reply.error(400, "bad_request");
             cmd["url"] = body["url"];
         }
-        ota_command(std::move(cmd), std::move(r));
+        ota_command(std::move(cmd), std::move(reply));
     });
-    http_.route("POST", "/api/ota/reboot", [this](const Request&, Reply r) {
-        ota_command({{"cmd", "reboot"}}, std::move(r));
+    http_.route("POST", "/api/ota/reboot", [this](const Request&, Reply reply) {
+        ota_command({{"cmd", "reboot"}}, std::move(reply));
     });
-    http_.route("POST", "/api/ota/rollback/dismiss", [this](const Request&, Reply r) {
-        ota_command({{"cmd", "dismiss_rollback"}}, std::move(r));
+    http_.route("POST", "/api/ota/rollback/dismiss", [this](const Request&, Reply reply) {
+        ota_command({{"cmd", "dismiss_rollback"}}, std::move(reply));
     });
-    http_.route("POST", "/api/system/restart", [this](const Request&, Reply r) { restart(std::move(r)); });
+    http_.route("POST", "/api/system/restart", [this](const Request&, Reply reply) { restart(std::move(reply)); });
 
-    http_.route("PUT", "/api/mqtt", [this](const Request& q, Reply r) { put_mqtt(q, std::move(r)); });
-    http_.route("POST", "/api/mqtt/test", [this](const Request& q, Reply r) { test_mqtt(q, std::move(r)); });
-    http_.upload("/api/ota/upload", [this](const Request& q, Reply& r) { return open_upload(q, r); });
-
-    http_.route("POST", "/api/wifi/scan", [this](const Request&, Reply r) {
-        if (!network_["wifi"].is_object()) return r.error(404, "not_found");
-        d_.wifi.scan([this, r](const json& res, WebError err) mutable { wifi_reply(r, res, err); });
+    http_.route("PUT", "/api/mqtt", [this](const Request& req, Reply reply) { put_mqtt(req, std::move(reply)); });
+    http_.route("POST", "/api/mqtt/test", [this](const Request& req, Reply reply) {
+        test_mqtt(req, std::move(reply));
     });
-    http_.route("POST", "/api/wifi/connect", [this](const Request& q, Reply r) {
-        if (!network_["wifi"].is_object()) return r.error(404, "not_found");
-        const json body = json::parse(q.body, nullptr, false);
+    http_.upload("/api/ota/upload", [this](const Request& req, Reply& reply) { return open_upload(req, reply); });
+
+    http_.route("POST", "/api/wifi/scan", [this](const Request&, Reply reply) {
+        if (!network_["wifi"].is_object()) return reply.error(404, "not_found");
+        d_.wifi.scan([this, reply](const json& result, WebError error) mutable { wifi_reply(reply, result, error); });
+    });
+    http_.route("POST", "/api/wifi/connect", [this](const Request& req, Reply reply) {
+        if (!network_["wifi"].is_object()) return reply.error(404, "not_found");
+        const json body = json::parse(req.body, nullptr, false);
         if (!body.is_object() || !body.contains("ssid") || !body["ssid"].is_string() ||
             (body.contains("psk") && !body["psk"].is_string()) ||
             (body.contains("hidden") && !body["hidden"].is_boolean())) {
-            return r.error(400, "bad_request");
+            return reply.error(400, "bad_request");
         }
         d_.wifi.connect(body["ssid"].get<std::string>(), body.value("psk", ""), body.value("hidden", false),
-                        [this, r](const json& res, WebError err) mutable { wifi_reply(r, res, err); });
+                        [this, reply](const json& result, WebError error) mutable {
+            wifi_reply(reply, result, error);
+        });
     });
-    http_.route("POST", "/api/wifi/forget", [this](const Request&, Reply r) {
-        if (!network_["wifi"].is_object()) return r.error(404, "not_found");
-        d_.wifi.forget([this, r](const json& res, WebError err) mutable { wifi_reply(r, res, err); });
+    http_.route("POST", "/api/wifi/forget", [this](const Request&, Reply reply) {
+        if (!network_["wifi"].is_object()) return reply.error(404, "not_found");
+        d_.wifi.forget([this, reply](const json& result, WebError error) mutable { wifi_reply(reply, result, error); });
     });
 }
 
@@ -483,21 +497,21 @@ void Api::put_settings(const Request& req, Reply reply) {
 
     std::vector<std::pair<std::string, json>> sets;
     std::int64_t interval_s = 0;
-    for (const auto& [k, v] : body.items()) {
-        if (k == "interval_s") {
-            if (!v.is_number_integer()) return reply.error(400, "invalid_value");
-            interval_s = v.get<std::int64_t>();
+    for (const auto& [web, value] : body.items()) {
+        if (web == "interval_s") {
+            if (!value.is_number_integer()) return reply.error(400, "invalid_value");
+            interval_s = value.get<std::int64_t>();
             if (interval_s != 5 && interval_s != 10 && interval_s != 30 && interval_s != 60) {
                 return reply.error(400, "invalid_value");
             }
             continue;
         }
-        const char* core = core_key(k);
+        const char* core = core_key(web);
         // Độ sáng chỉ đổi trên màn hình thiết bị.
-        if (!core || k == "brightness") return reply.error(400, "bad_request");
-        json value = k == "dim" ? dim_to_core(v) : v;
-        if (value.is_null()) return reply.error(400, "invalid_value");
-        sets.emplace_back(core, std::move(value));
+        if (!core || web == "brightness") return reply.error(400, "bad_request");
+        json core_value = web == "dim" ? dim_to_core(value) : value;
+        if (core_value.is_null()) return reply.error(400, "invalid_value");
+        sets.emplace_back(core, std::move(core_value));
     }
 
     // Chạy tuần tự: chu kỳ đo trước (telemetryd phải nhận thì mới lưu), rồi tới từng key.
@@ -510,34 +524,34 @@ void Api::put_settings(const Request& req, Reply reply) {
     auto job = std::make_shared<Job>(Job{std::move(sets), 0, std::move(reply), {}});
     std::weak_ptr<Job> weak = job;
     job->step = [this, weak]() {
-        auto j = weak.lock();
-        if (!j) return;
-        if (j->next == j->sets.size()) {
-            j->reply.json(200, {{"settings", web_settings()}});
-            j->step = nullptr;
+        auto running = weak.lock();
+        if (!running) return;
+        if (running->next == running->sets.size()) {
+            running->reply.json(200, {{"settings", web_settings()}});
+            running->step = nullptr;
             return;
         }
-        const auto& [key, value] = j->sets[j->next];
+        const auto& [key, value] = running->sets[running->next];
         d_.settings.call({{"cmd", "set"}, {"key", key}, {"value", value}, {"source", "web"}},
-                         [this, j, key = key, value = value](const DaemonLink::Result& r) {
-            if (!r.ok()) {
-                reply_daemon_error(j->reply, r);
-                j->step = nullptr;
+                         [this, running, key = key, value = value](const DaemonLink::Result& result) {
+            if (!result.ok()) {
+                reply_daemon_error(running->reply, result);
+                running->step = nullptr;
                 return;
             }
             if (settings_.is_object()) settings_[key] = value;
-            ++j->next;
-            j->step();
+            ++running->next;
+            running->step();
         });
     };
 
     if (interval_s == 0) return job->step();
 
     d_.telemetry.call({{"cmd", "set_interval"}, {"interval_ms", interval_s * 1000}},
-                      [this, job, interval_s](const DaemonLink::Result& r) {
-        if (!r.ok()) {
-            SN_LOG_WARN("api", "set_interval failed: %s", r.describe());
-            job->reply.error(503, r.error == WebError::unavailable ? "daemon_unavailable" : "telemetry_timeout");
+                      [this, job, interval_s](const DaemonLink::Result& result) {
+        if (!result.ok()) {
+            SN_LOG_WARN("api", "set_interval failed: %s", result.describe());
+            job->reply.error(503, result.error == WebError::unavailable ? "daemon_unavailable" : "telemetry_timeout");
             job->step = nullptr;
             return;
         }
@@ -549,18 +563,20 @@ void Api::put_settings(const Request& req, Reply reply) {
 
 // Đưa settings về mặc định, rồi báo telemetryd áp dụng chu kỳ đo mặc định ngay.
 void Api::reset_settings(Reply reply) {
-    d_.settings.call({{"cmd", "reset"}, {"source", "web"}}, [this, reply](const DaemonLink::Result& r) mutable {
-        if (!r.ok()) {
-            if (r.error != WebError::rejected) return reply.error(503, "daemon_unavailable");
+    d_.settings.call({{"cmd", "reset"}, {"source", "web"}}, [this, reply](const DaemonLink::Result& result) mutable {
+        if (!result.ok()) {
+            if (result.error != WebError::rejected) return reply.error(503, "daemon_unavailable");
             return reply.error(500, "save_failed");
         }
-        settings_ = r.reply.value("settings", settings_);
+        settings_ = result.reply.value("settings", settings_);
         // settingsd chỉ lưu sampling_period_s, telemetryd cần được báo để đổi chu kỳ ngay.
         const json period = settings_.value("sampling_period_s", json());
         if (period.is_number_integer()) {
             d_.telemetry.call({{"cmd", "set_interval"}, {"interval_ms", period.get<std::int64_t>() * 1000}},
-                              [](const DaemonLink::Result& res) {
-                if (!res.ok()) SN_LOG_WARN("api", "set_interval after reset failed: %s", res.describe());
+                              [](const DaemonLink::Result& interval_result) {
+                if (!interval_result.ok()) {
+                    SN_LOG_WARN("api", "set_interval after reset failed: %s", interval_result.describe());
+                }
             });
         }
         reply.json(200, {{"settings", web_settings()}});
@@ -568,20 +584,20 @@ void Api::reset_settings(Reply reply) {
 }
 
 void Api::ota_command(json cmd, Reply reply, std::chrono::milliseconds timeout) {
-    d_.ota.call(std::move(cmd), [reply](const DaemonLink::Result& r) mutable {
-        if (r.ok()) reply.json(200, json::object());
-        else reply_daemon_error(reply, r);
+    d_.ota.call(std::move(cmd), [reply](const DaemonLink::Result& result) mutable {
+        if (result.ok()) reply.json(200, json::object());
+        else reply_daemon_error(reply, result);
     }, timeout);
 }
 
 void Api::restart(Reply reply) {
-    const std::string st = ota_.is_object() ? ota_.value("state", "") : std::string();
-    if (st == "downloading" || st == "installing") return reply.error(409, "busy");
+    const std::string ota_state = ota_.is_object() ? ota_.value("state", "") : std::string();
+    if (ota_state == "downloading" || ota_state == "installing") return reply.error(409, "busy");
     SN_LOG_NOTICE("api", "restart requested from web");
-    d_.power.call({{"cmd", "reboot"}}, [reply](const DaemonLink::Result& r) mutable {
-        if (r.ok()) reply.json(200, json::object());
-        else if (r.code == "reboot failed") reply.error(500, "reboot_failed");
-        else reply_daemon_error(reply, r);
+    d_.power.call({{"cmd", "reboot"}}, [reply](const DaemonLink::Result& result) mutable {
+        if (result.ok()) reply.json(200, json::object());
+        else if (result.code == "reboot failed") reply.error(500, "reboot_failed");
+        else reply_daemon_error(reply, result);
     }, 30s);
 }
 
@@ -603,15 +619,16 @@ void Api::wifi_reply(Reply reply, const json& result, WebError error) {
 namespace {
 
 bool parse_broker(const std::string& body, std::string& host, int& port) {
-    const json b = json::parse(body, nullptr, false);
-    if (!b.is_object() || !b.contains("host") || !b["host"].is_string() || !b.contains("port") ||
-        !b["port"].is_number_integer()) {
+    const json broker = json::parse(body, nullptr, false);
+    if (!broker.is_object() || !broker.contains("host") || !broker["host"].is_string() || !broker.contains("port") ||
+        !broker["port"].is_number_integer()) {
         return false;
     }
-    host = b["host"].get<std::string>();
-    port = b["port"].get<int>();
+    host = broker["host"].get<std::string>();
+    port = broker["port"].get<int>();
     const bool host_ok = !host.empty() && host.size() <= 64 &&
-        std::all_of(host.begin(), host.end(), [](unsigned char c) { return std::isalnum(c) || c == '.' || c == '-'; });
+        std::all_of(host.begin(), host.end(),
+                    [](unsigned char ch) { return std::isalnum(ch) || ch == '.' || ch == '-'; });
     return host_ok && port > 0 && port < 65536;
 }
 
@@ -624,11 +641,11 @@ void Api::put_mqtt(const Request& req, Reply reply) {
 
     // settingsd phát changed, telemetryd và otad tự chuyển sang broker mới.
     d_.settings.call({{"cmd", "set"}, {"key", "mqtt_host"}, {"value", host}, {"source", "web"}},
-                     [this, reply, port](const DaemonLink::Result& r) mutable {
-        if (!r.ok()) return reply_daemon_error(reply, r);
+                     [this, reply, port](const DaemonLink::Result& host_result) mutable {
+        if (!host_result.ok()) return reply_daemon_error(reply, host_result);
         d_.settings.call({{"cmd", "set"}, {"key", "mqtt_port"}, {"value", port}, {"source", "web"}},
-                         [reply](const DaemonLink::Result& r2) mutable {
-            if (!r2.ok()) return reply_daemon_error(reply, r2);
+                         [reply](const DaemonLink::Result& port_result) mutable {
+            if (!port_result.ok()) return reply_daemon_error(reply, port_result);
             reply.json(200, json::object());
         });
     });
@@ -638,21 +655,23 @@ void Api::test_mqtt(const Request& req, Reply reply) {
     std::string host;
     int port = 0;
     if (!parse_broker(req.body, host, port)) return reply.error(400, "invalid_value");
-    d_.telemetry.call({{"cmd", "mqtt_test"}, {"host", host}, {"port", port}}, [reply](const DaemonLink::Result& r) mutable {
-        if (r.ok()) return reply.json(200, json::object());
-        if (r.error == WebError::unavailable) return reply.error(503, "daemon_unavailable");
-        if (r.code == "busy") return reply.error(409, "busy");
+    d_.telemetry.call({{"cmd", "mqtt_test"}, {"host", host}, {"port", port}},
+                      [reply](const DaemonLink::Result& result) mutable {
+        if (result.ok()) return reply.json(200, json::object());
+        if (result.error == WebError::unavailable) return reply.error(503, "daemon_unavailable");
+        if (result.code == "busy") return reply.error(409, "busy");
         reply.error(504, "timeout");
     }, 10s);
 }
 
 std::unique_ptr<UploadSink> Api::open_upload(const Request& req, Reply& reply) {
-    const std::string st = ota_.is_object() ? ota_.value("state", "") : std::string();
+    const std::string ota_state = ota_.is_object() ? ota_.value("state", "") : std::string();
     if (!d_.ota.up()) {
         reply.error(503, "daemon_unavailable");
         return nullptr;
     }
-    if (uploading_ || st == "downloading" || st == "installing" || st == "done" || st == "rebooting") {
+    if (uploading_ || ota_state == "downloading" || ota_state == "installing" || ota_state == "done" ||
+        ota_state == "rebooting") {
         reply.error(409, "busy");
         return nullptr;
     }
@@ -660,9 +679,9 @@ std::unique_ptr<UploadSink> Api::open_upload(const Request& req, Reply& reply) {
         reply.error(400, "invalid_file");
         return nullptr;
     }
-    struct statvfs vs{};
-    if (::statvfs(opts_.upload_dir.c_str(), &vs) == 0 &&
-        static_cast<std::int64_t>(vs.f_bavail) * static_cast<std::int64_t>(vs.f_frsize) < req.content_length + kUploadReserve) {
+    struct statvfs fs{};
+    if (::statvfs(opts_.upload_dir.c_str(), &fs) == 0 &&
+        static_cast<std::int64_t>(fs.f_bavail) * static_cast<std::int64_t>(fs.f_frsize) < req.content_length + kUploadReserve) {
         reply.error(507, "no_space");
         return nullptr;
     }
@@ -680,60 +699,61 @@ std::unique_ptr<UploadSink> Api::open_upload(const Request& req, Reply& reply) {
             ::unlink(path.c_str());
         }
     };
-    auto f = std::make_shared<File>();
-    f->path     = opts_.upload_dir + "/upload.swu";
-    f->expected = req.content_length;
-    f->fd = ::open(f->path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0640);
-    if (f->fd < 0) {
-        SN_LOG_ERR("api", "cannot create upload file: %s path=%s", log::errstr(errno).c_str(), f->path.c_str());
+    auto file = std::make_shared<File>();
+    file->path     = opts_.upload_dir + "/upload.swu";
+    file->expected = req.content_length;
+    file->fd = ::open(file->path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0640);
+    if (file->fd < 0) {
+        SN_LOG_ERR("api", "cannot create upload file: %s path=%s", log::errstr(errno).c_str(), file->path.c_str());
         reply.error(500, "upload_failed");
         return nullptr;
     }
-    SN_LOG_NOTICE("api", "upload started size=%lld", static_cast<long long>(f->expected));
+    SN_LOG_NOTICE("api", "upload started size=%lld", static_cast<long long>(file->expected));
     uploading_ = true;
 
     auto sink = std::make_unique<UploadSink>();
-    sink->write = [f](const char* data, std::size_t n) {
-        if (f->head.size() < kSwuHead) f->head.append(data, std::min(n, kSwuHead - f->head.size()));
-        while (n > 0) {
-            const ssize_t w = ::write(f->fd, data, n);
-            if (w < 0) {
+    sink->write = [file](const char* data, std::size_t size) {
+        if (file->head.size() < kSwuHead) file->head.append(data, std::min(size, kSwuHead - file->head.size()));
+        while (size > 0) {
+            const ssize_t written = ::write(file->fd, data, size);
+            if (written < 0) {
                 if (errno == EINTR) continue;
                 SN_LOG_ERR("api", "upload write failed: %s", log::errstr(errno).c_str());
                 return false;
             }
-            data += w;
-            n    -= static_cast<std::size_t>(w);
-            f->size += w;
+            data += written;
+            size -= static_cast<std::size_t>(written);
+            file->size += written;
         }
         return true;
     };
-    sink->abort = [this, f]() {
-        SN_LOG_WARN("api", "upload aborted received=%lld", static_cast<long long>(f->size));
-        f->discard();
+    sink->abort = [this, file]() {
+        SN_LOG_WARN("api", "upload aborted received=%lld", static_cast<long long>(file->size));
+        file->discard();
         uploading_ = false;
     };
-    sink->finish = [this, f](Reply r) {
+    sink->finish = [this, file](Reply upload_reply) {
         uploading_ = false;
-        if (f->size != f->expected || ::fsync(f->fd) != 0) {
-            f->discard();
-            return r.error(400, "invalid_file");
+        if (file->size != file->expected || ::fsync(file->fd) != 0) {
+            file->discard();
+            return upload_reply.error(400, "invalid_file");
         }
-        ::close(f->fd);
-        f->fd = -1;
-        const std::string version = swu_version(f->head);
+        ::close(file->fd);
+        file->fd = -1;
+        const std::string version = swu_version(file->head);
         if (version.empty()) {
-            f->discard();
-            return r.error(400, "invalid_file");
+            file->discard();
+            return upload_reply.error(400, "invalid_file");
         }
-        SN_LOG_NOTICE("api", "upload finished size=%lld version=%s", static_cast<long long>(f->size), version.c_str());
-        json cmd = {{"cmd", "install"}, {"file", f->path}};
+        SN_LOG_NOTICE("api", "upload finished size=%lld version=%s", static_cast<long long>(file->size),
+                      version.c_str());
+        json cmd = {{"cmd", "install"}, {"file", file->path}};
         if (valid_version(version)) cmd["version"] = version;
-        d_.ota.call(std::move(cmd), [f, r](const DaemonLink::Result& res) mutable {
-            if (res.ok()) return r.json(200, json::object());
-            f->discard();
-            if (res.code == "invalid file") r.error(400, "invalid_file");
-            else reply_daemon_error(r, res);
+        d_.ota.call(std::move(cmd), [file, upload_reply](const DaemonLink::Result& result) mutable {
+            if (result.ok()) return upload_reply.json(200, json::object());
+            file->discard();
+            if (result.code == "invalid file") upload_reply.error(400, "invalid_file");
+            else reply_daemon_error(upload_reply, result);
         });
     };
     return sink;
@@ -746,9 +766,9 @@ void Api::history(const Request& req, Reply reply) {
     const std::int64_t now = wall_ms();
     auto& cached = history_cache_[range];
     if (cached.second.is_null() || now - cached.first > kHistoryTtlMs) {
-        auto res = history_.range(range, now);
-        if (!res) return reply.error(503, "daemon_unavailable");
-        cached = {now, std::move(*res)};
+        auto rows = history_.range(range, now);
+        if (!rows) return reply.error(503, "daemon_unavailable");
+        cached = {now, std::move(*rows)};
     }
     reply.json(200, cached.second);
 }
@@ -773,14 +793,14 @@ void Api::logs(const Request& req, Reply reply) {
     journal_ = std::make_unique<Process>(loop_);
     journal_entries_.clear();
     journal_->on_output([this](const std::string& line) {
-        json e = json::parse(line, nullptr, false);
-        if (!e.is_object()) return;
-        const std::string us = e.value("__REALTIME_TIMESTAMP", "0");
-        journal_entries_.push_back({{"ts", std::stoll(us) / 1000},
-                                    {"source", source_of(e)},
-                                    {"msg", message_of(e.value("MESSAGE", json()))}});
+        json entry = json::parse(line, nullptr, false);
+        if (!entry.is_object()) return;
+        const std::string realtime_us = entry.value("__REALTIME_TIMESTAMP", "0");
+        journal_entries_.push_back({{"ts", std::stoll(realtime_us) / 1000},
+                                    {"source", source_of(entry)},
+                                    {"msg", message_of(entry.value("MESSAGE", json()))}});
     });
-    journal_->on_exit([this](const Process::ExitStatus& st) { finish_logs(st.success()); });
+    journal_->on_exit([this](const Process::ExitStatus& status) { finish_logs(status.success()); });
     try {
         journal_->start({opts_.journalctl, "-o", "json", "-r", "-n", "500", "-p", "warning", "--no-pager",
                          "-u", "sensornode-telemetryd.service", "-u", "sensornode-otad.service"});
@@ -790,18 +810,18 @@ void Api::logs(const Request& req, Reply reply) {
     }
 }
 
-void Api::finish_logs(bool ok) {
+void Api::finish_logs(bool journal_ok) {
     auto waiters = std::move(journal_waiters_);
     journal_waiters_.clear();
     for (auto& [source, reply] : waiters) {
-        if (!ok) {
+        if (!journal_ok) {
             reply.error(503, "daemon_unavailable");
             continue;
         }
         json entries = json::array();
-        for (const auto& e : journal_entries_) {
-            if (source != "all" && e["source"] != source) continue;
-            entries.push_back(e);
+        for (const auto& entry : journal_entries_) {
+            if (source != "all" && entry["source"] != source) continue;
+            entries.push_back(entry);
             if (entries.size() == kMaxLogEntries) break;
         }
         reply.json(200, {{"entries", std::move(entries)}});

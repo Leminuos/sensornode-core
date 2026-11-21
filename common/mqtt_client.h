@@ -44,10 +44,10 @@ public:
     MqttClient(const MqttClient&) = delete;
     MqttClient& operator=(const MqttClient&) = delete;
 
-    void on_connect(ConnectHandler h)       { on_connect_ = std::move(h); }
-    void on_disconnect(DisconnectHandler h) { on_disconnect_ = std::move(h); }
-    void on_message(MessageHandler h)       { on_message_ = std::move(h); }
-    void on_publish(PublishHandler h)       { on_publish_ = std::move(h); }
+    void on_connect(ConnectHandler handler)       { on_connect_ = std::move(handler); }
+    void on_disconnect(DisconnectHandler handler) { on_disconnect_ = std::move(handler); }
+    void on_message(MessageHandler handler)       { on_message_ = std::move(handler); }
+    void on_publish(PublishHandler handler)       { on_publish_ = std::move(handler); }
 
     void start();
     void stop();

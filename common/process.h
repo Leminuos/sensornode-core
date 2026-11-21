@@ -35,8 +35,8 @@ public:
     bool  running() const noexcept { return pid_ > 0; }
     pid_t pid() const noexcept { return pid_; }
 
-    void on_output(OutputHandler h) { on_output_ = std::move(h); }
-    void on_exit(ExitHandler h)     { on_exit_ = std::move(h); }
+    void on_output(OutputHandler handler) { on_output_ = std::move(handler); }
+    void on_exit(ExitHandler handler)     { on_exit_ = std::move(handler); }
 
 private:
     void on_pidfd_ready();
@@ -44,7 +44,7 @@ private:
     void emit_lines();
     void flush_partial();
     void close_output();
-    void reap(ExitStatus& st);
+    void reap(ExitStatus& status);
 
     EventLoop&    loop_;
     pid_t         pid_    = -1;

@@ -45,12 +45,12 @@ struct Config {
 };
 
 // Đọc một số nguyên dương từ chuỗi.
-bool parse_positive(const char* s, long& out) {
+bool parse_positive(const char* text, long& out) {
     errno = 0;
     char* end = nullptr;
-    const long v = std::strtol(s, &end, 10);
-    if (errno != 0 || end == s || *end != '\0' || v <= 0) return false;
-    out = v;
+    const long value = std::strtol(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0' || value <= 0) return false;
+    out = value;
     return true;
 }
 

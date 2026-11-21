@@ -22,15 +22,15 @@ struct SysPaths {
     std::string wifi_iface = "wlan0";
 };
 
-std::string read_build(const SysPaths& p);
+std::string read_build(const SysPaths& paths);
 
-nlohmann::json read_device(const SysPaths& p);
+nlohmann::json read_device(const SysPaths& paths);
 
 std::int64_t boot_time_ms();
 
-nlohmann::json read_resources(const SysPaths& p);
+nlohmann::json read_resources(const SysPaths& paths);
 
-nlohmann::json read_network(const SysPaths& p);
+nlohmann::json read_network(const SysPaths& paths);
 
 nlohmann::json read_time();
 

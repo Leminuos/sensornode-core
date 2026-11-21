@@ -127,28 +127,28 @@ std::int64_t mtime_ms(const std::string& path) {
 
 } // namespace
 
-std::string read_build(const SysPaths& p) {
-    return os_release_value(p.os_release, "ID") == "sensornode" ? "product" : "dev";
+std::string read_build(const SysPaths& paths) {
+    return os_release_value(paths.os_release, "ID") == "sensornode" ? "product" : "dev";
 }
 
-json read_device(const SysPaths& p) {
+json read_device(const SysPaths& paths) {
     json dev = {{"hardware", nullptr}, {"has_display", false}, {"display", nullptr}, {"kernel", nullptr},
-                {"build", read_build(p)}};
+                {"build", read_build(paths)}};
 
-    const std::string model = read_line(p.model);
+    const std::string model = read_line(paths.model);
     if (!model.empty()) dev["hardware"] = model;
 
     utsname u{};
     if (::uname(&u) == 0) dev["kernel"] = u.release;
 
-    std::string fb = read_line(p.fb_dir + "/name");
+    std::string fb = read_line(paths.fb_dir + "/name");
     if (!fb.empty()) {
         dev["has_display"] = true;
         // fbtft đặt tên "fb_ili9341", tinydrm đặt "ili9341drmfb".
         if (fb.rfind("fb_", 0) == 0) fb = fb.substr(3);
         if (fb.size() > 5 && fb.compare(fb.size() - 5, 5, "drmfb") == 0) fb.resize(fb.size() - 5);
         std::transform(fb.begin(), fb.end(), fb.begin(), [](unsigned char c) { return std::toupper(c); });
-        std::string size = read_line(p.fb_dir + "/virtual_size");
+        std::string size = read_line(paths.fb_dir + "/virtual_size");
         std::replace(size.begin(), size.end(), ',', 'x');
         if (!size.empty()) {
             const auto x = size.find('x');
@@ -165,7 +165,7 @@ std::int64_t boot_time_ms() {
     return wall_ms() - static_cast<std::int64_t>(si.uptime) * 1000;
 }
 
-json read_resources(const SysPaths& p) {
+json read_resources(const SysPaths& paths) {
     json res = {{"ram", nullptr}, {"data", nullptr}};
 
     std::ifstream in("/proc/meminfo");
@@ -180,7 +180,7 @@ json read_resources(const SysPaths& p) {
     if (total > 0 && avail >= 0) res["ram"] = {{"used", (total - avail) * 1024}, {"total", total * 1024}};
 
     struct statvfs vs{};
-    if (::statvfs(p.data_dir.c_str(), &vs) == 0) {
+    if (::statvfs(paths.data_dir.c_str(), &vs) == 0) {
         const auto bs = static_cast<long long>(vs.f_frsize);
         res["data"] = {{"used", (static_cast<long long>(vs.f_blocks) - static_cast<long long>(vs.f_bfree)) * bs},
                        {"total", static_cast<long long>(vs.f_blocks) * bs}};
@@ -188,8 +188,8 @@ json read_resources(const SysPaths& p) {
     return res;
 }
 
-json read_network(const SysPaths& p) {
-    const std::string eth = p.eth_iface;
+json read_network(const SysPaths& paths) {
+    const std::string eth = paths.eth_iface;
     json ethernet = {{"up", false}, {"addrs", json::array()}, {"gateway", nullptr},
                      {"speed_mbps", nullptr}, {"duplex", nullptr}, {"mac", nullptr}};
     const std::string mac = read_line("/sys/class/net/" + eth + "/address");
@@ -205,10 +205,10 @@ json read_network(const SysPaths& p) {
     }
 
     json wifi = nullptr;
-    if (exists("/sys/class/net/" + p.wifi_iface)) {
-        const bool up = link_up(p.wifi_iface);
+    if (exists("/sys/class/net/" + paths.wifi_iface)) {
+        const bool up = link_up(paths.wifi_iface);
         wifi = {{"connected", up}, {"ssid", nullptr}, {"signal_dbm", nullptr},
-                {"addrs", up ? json(ipv4_addrs(p.wifi_iface)) : json::array()}, {"security", nullptr}};
+                {"addrs", up ? json(ipv4_addrs(paths.wifi_iface)) : json::array()}, {"security", nullptr}};
     }
     return {{"ethernet", std::move(ethernet)}, {"wifi", std::move(wifi)}};
 }

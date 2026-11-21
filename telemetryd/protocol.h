@@ -34,10 +34,10 @@ std::string make_mqtt_event(const MqttStatus& mqtt);
 std::string make_interval_event(std::chrono::milliseconds interval);
 
 // Message broadcast sau mỗi lần đo.
-std::string make_sample_event(const Sample& s);
+std::string make_sample_event(const Sample& sample);
 
 // Payload publish lên MQTT topic telemetry.
-std::string make_sample_payload(const Sample& s);
+std::string make_sample_payload(const Sample& sample);
 
 // mqtt_test trả lời trễ: handle_command điền request, main thử kết nối rồi gửi reply.
 struct MqttTestRequest {

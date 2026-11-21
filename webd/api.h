@@ -76,7 +76,7 @@ private:
     void history(const Request& req, Reply reply);
     void export_rows(const Request& req, Reply reply);
     void logs(const Request& req, Reply reply);
-    void finish_logs(bool ok);
+    void finish_logs(bool journal_ok);
 
     EventLoop&  loop_;
     HttpServer& http_;

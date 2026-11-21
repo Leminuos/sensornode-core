@@ -13,10 +13,10 @@ Rebooter::Rebooter(EventLoop& loop, std::vector<std::string> argv)
         last_line_ = line;
     });
 
-    proc_.on_exit([this](const Process::ExitStatus& st) {
-        SN_LOG_INFO("reboot", "command finished: %s", st.describe().c_str());
-        if (st.success()) return;
-        on_event_({EventType::reboot_failed, 0, last_line_.empty() ? st.describe() : last_line_});
+    proc_.on_exit([this](const Process::ExitStatus& status) {
+        SN_LOG_INFO("reboot", "command finished: %s", status.describe().c_str());
+        if (status.success()) return;
+        on_event_({EventType::reboot_failed, 0, last_line_.empty() ? status.describe() : last_line_});
     });
 }
 

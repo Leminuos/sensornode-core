@@ -11,8 +11,8 @@ enum class PowerError {
     reboot_failed,
 };
 
-inline const char* error_name(PowerError e) {
-    switch (e) {
+inline const char* error_name(PowerError error) {
+    switch (error) {
     case PowerError::none:              return "";
     case PowerError::invalid_json:      return "invalid json";
     case PowerError::missing_cmd:       return "missing cmd";

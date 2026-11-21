@@ -42,9 +42,9 @@ public:
     UnixServer(const UnixServer&) = delete;
     UnixServer& operator=(const UnixServer&) = delete;
 
-    void on_connect(ConnectHandler h)       { on_connect_ = std::move(h); }
-    void on_line(LineHandler h)             { on_line_ = std::move(h); }
-    void on_disconnect(DisconnectHandler h) { on_disconnect_ = std::move(h); }
+    void on_connect(ConnectHandler handler)       { on_connect_ = std::move(handler); }
+    void on_line(LineHandler handler)             { on_line_ = std::move(handler); }
+    void on_disconnect(DisconnectHandler handler) { on_disconnect_ = std::move(handler); }
 
     bool send(ClientId id, std::string_view line);
     void broadcast(std::string_view line);

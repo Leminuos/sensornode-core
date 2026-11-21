@@ -26,7 +26,7 @@ public:
     void on_connect();
     void save();
 
-    void on_progress(std::function<void()> cb) { on_progress_ = std::move(cb); }
+    void on_progress(std::function<void()> handler) { on_progress_ = std::move(handler); }
 
     std::int64_t acked_ts() const noexcept { return acked_ts_; }
     std::int64_t last_ack_ms() const noexcept { return last_ack_ms_; }   // giờ hệ thống lúc nhận PUBACK gần nhất, 0 nếu chưa có

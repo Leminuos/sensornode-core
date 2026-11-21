@@ -11,34 +11,34 @@ using nlohmann::json;
 
 namespace {
 
-json reading(double v, bool ok) {
-    if (!ok) return nullptr;
-    return std::round(v * 100.0) / 100.0;
+json reading(double value, bool valid) {
+    if (!valid) return nullptr;
+    return std::round(value * 100.0) / 100.0;
 }
 
-json sample_to_json(const Sample& s) {
+json sample_to_json(const Sample& sample) {
     json errors = json::array();
-    for (const auto& e : s.errors) {
+    for (const auto& e : sample.errors) {
         errors.push_back({{"sensor", e.sensor}, {"error", std::strerror(-e.err)}});
     }
 
     return {
-        {"ts",      s.ts_ms},
-        {"temp_c",  reading(s.temp_c,  !s.failed(kSht30))},
-        {"humi_rh", reading(s.humi_rh, !s.failed(kSht30))},
-        {"lux",     reading(s.lux,     !s.failed(kBh1750))},
+        {"ts",      sample.ts_ms},
+        {"temp_c",  reading(sample.temp_c,  !sample.failed(kSht30))},
+        {"humi_rh", reading(sample.humi_rh, !sample.failed(kSht30))},
+        {"lux",     reading(sample.lux,     !sample.failed(kBh1750))},
         {"errors",  std::move(errors)},
     };
 }
 
 // Chuyển json thành một dòng gửi qua socket.
-std::string to_line(const json& j) {
-    return j.dump(-1, ' ', false, json::error_handler_t::replace);
+std::string to_line(const json& message) {
+    return message.dump(-1, ' ', false, json::error_handler_t::replace);
 }
 
-json broker_json(const MqttStatus& m) {
-    if (m.host.empty()) return nullptr;
-    return {{"host", m.host}, {"port", m.port}};
+json broker_json(const MqttStatus& mqtt) {
+    if (mqtt.host.empty()) return nullptr;
+    return {{"host", mqtt.host}, {"port", mqtt.port}};
 }
 
 json error_reply(json reply, const char* msg) {
@@ -90,14 +90,14 @@ std::string make_interval_event(std::chrono::milliseconds interval) {
     return to_line({{"type", "interval"}, {"interval_ms", interval.count()}});
 }
 
-std::string make_sample_event(const Sample& s) {
-    json j = sample_to_json(s);
+std::string make_sample_event(const Sample& sample) {
+    json j = sample_to_json(sample);
     j["type"] = "sample";
     return to_line(j);
 }
 
-std::string make_sample_payload(const Sample& s) {
-    return to_line(sample_to_json(s));
+std::string make_sample_payload(const Sample& sample) {
+    return to_line(sample_to_json(sample));
 }
 
 std::string handle_command(const std::string& line, const Sample* latest, const IntervalSetter& set_interval,

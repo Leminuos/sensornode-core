@@ -53,23 +53,26 @@ const Spec* find_spec(const std::string& key) {
     return nullptr;
 }
 
-bool valid_text(const std::string& s) {
-    if (s.empty() || s.size() > kMaxText || s.front() == '/' || s.find("..") != std::string::npos) return false;
-    for (const char c : s) {
-        if (!std::isalnum(static_cast<unsigned char>(c)) && !std::strchr(" _-+./", c)) return false;
+bool valid_text(const std::string& text) {
+    if (text.empty() || text.size() > kMaxText) return false;
+    if (text.front() == '/' || text.find("..") != std::string::npos) return false;
+    for (const char ch : text) {
+        if (!std::isalnum(static_cast<unsigned char>(ch)) && !std::strchr(" _-+./", ch)) return false;
     }
     return true;
 }
 
-bool valid(const Spec& spec, const json& v) {
-    if (spec.fallback.is_boolean()) return v.is_boolean();
+bool valid(const Spec& spec, const json& value) {
+    if (spec.fallback.is_boolean()) return value.is_boolean();
     if (spec.fallback.is_string()) {
-        if (!v.is_string()) return false;
-        if (!spec.choices.empty()) return std::find(spec.choices.begin(), spec.choices.end(), v) != spec.choices.end();
-        return valid_text(v.get_ref<const std::string&>());
+        if (!value.is_string()) return false;
+        if (!spec.choices.empty()) {
+            return std::find(spec.choices.begin(), spec.choices.end(), value) != spec.choices.end();
+        }
+        return valid_text(value.get_ref<const std::string&>());
     }
-    if (!v.is_number_integer()) return false;
-    const auto n = v.get<long long>();
+    if (!value.is_number_integer()) return false;
+    const auto n = value.get<long long>();
     return n >= spec.range.first && n <= spec.range.second;
 }
 

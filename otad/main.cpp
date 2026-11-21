@@ -44,27 +44,27 @@ constexpr auto kTrialPollPeriod = 10s;
 bool show_help    = false;
 bool show_version = false;
 
-const char* or_unknown(const std::optional<std::string>& v) {
-    return v ? v->c_str() : "?";
+const char* or_unknown(const std::optional<std::string>& value) {
+    return value ? value->c_str() : "?";
 }
 
-std::string or_unknown(const std::optional<int>& v) {
-    return v ? std::to_string(*v) : "?";
+std::string or_unknown(const std::optional<int>& value) {
+    return value ? std::to_string(*value) : "?";
 }
 
-bool parse_port(const char* s, int& out) {
+bool parse_port(const char* text, int& out) {
     errno = 0;
     char* end = nullptr;
-    const long v = std::strtol(s, &end, 10);
-    if (errno != 0 || end == s || *end != '\0' || v <= 0 || v > 65535) return false;
-    out = static_cast<int>(v);
+    const long value = std::strtol(text, &end, 10);
+    if (errno != 0 || end == text || *end != '\0' || value <= 0 || value > 65535) return false;
+    out = static_cast<int>(value);
     return true;
 }
 
-std::vector<std::string> split_words(const std::string& s) {
-    std::istringstream in(s);
+std::vector<std::string> split_words(const std::string& text) {
+    std::istringstream in(text);
     std::vector<std::string> words;
-    for (std::string w; in >> w;) words.push_back(w);
+    for (std::string word; in >> word;) words.push_back(word);
     return words;
 }
 
@@ -278,30 +278,30 @@ int main(int argc, char* argv[])
 
         sensornode::ota::ControlServer control(loop, cfg.socket_path, sys, ota);
 
-        ota.on_change([&](sensornode::ota::OtaChange c, const sensornode::ota::Snapshot& s) {
-            control.broadcast(c, s);
-            if (c == sensornode::ota::OtaChange::state) update_status();
+        ota.on_change([&](sensornode::ota::OtaChange change, const sensornode::ota::Snapshot& snapshot) {
+            control.broadcast(change, snapshot);
+            if (change == sensornode::ota::OtaChange::state) update_status();
         });
 
         // check: subscribe lại để broker gửi lại manifest retained, trả lời khi manifest tới
         // hoặc hết kCheckTimeout (broker không giữ manifest nào).
         std::unique_ptr<sensornode::MqttClient> mqtt;
-        std::vector<std::function<void(sensornode::ota::OtaError)>> check_waiters;
+        std::vector<sensornode::ota::ControlServer::CheckResultHandler> check_waiters;
         const auto finish_check = [&](sensornode::ota::OtaError err) {
             auto waiters = std::move(check_waiters);
             check_waiters.clear();
-            for (auto& done : waiters) done(err);
+            for (auto& on_result : waiters) on_result(err);
         };
         sensornode::Timer check_timer(loop, [&](std::uint64_t) {
             SN_LOG_INFO("ota", "check finished: no manifest received");
             finish_check(sensornode::ota::OtaError::none);
         });
-        control.on_check([&](std::function<void(sensornode::ota::OtaError)> done) {
+        control.on_check([&](sensornode::ota::ControlServer::CheckResultHandler on_result) {
             if (!mqtt || !mqtt->connected()) {
-                done(sensornode::ota::OtaError::mqtt_unavailable);
+                on_result(sensornode::ota::OtaError::mqtt_unavailable);
                 return;
             }
-            check_waiters.push_back(std::move(done));
+            check_waiters.push_back(std::move(on_result));
             if (check_waiters.size() > 1) return;
             SN_LOG_INFO("ota", "check requested topic=%s", cfg.mqtt_topic.c_str());
             if (!mqtt->resubscribe(cfg.mqtt_topic, 1)) {

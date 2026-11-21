@@ -23,8 +23,8 @@ enum class OtaError {
     invalid_sha256,
 };
 
-inline const char* error_name(OtaError e) {
-    switch (e) {
+inline const char* error_name(OtaError error) {
+    switch (error) {
     case OtaError::none:                return "";
     case OtaError::invalid_json:        return "invalid json";
     case OtaError::missing_cmd:         return "missing cmd";

@@ -27,7 +27,7 @@ public:
 private:
     void try_connect();
     void on_readable();
-    void dispatch(const progress_msg& m);
+    void dispatch(const progress_msg& msg);
     void disconnect();
 
     EventLoop&          loop_;

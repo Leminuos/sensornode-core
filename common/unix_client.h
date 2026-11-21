@@ -23,9 +23,9 @@ public:
     UnixClient(const UnixClient&) = delete;
     UnixClient& operator=(const UnixClient&) = delete;
 
-    void on_line(LineHandler h)          { on_line_ = std::move(h); }
-    void on_connect(StateHandler h)      { on_connect_ = std::move(h); }
-    void on_disconnect(StateHandler h)   { on_disconnect_ = std::move(h); }
+    void on_line(LineHandler handler)          { on_line_ = std::move(handler); }
+    void on_connect(StateHandler handler)      { on_connect_ = std::move(handler); }
+    void on_disconnect(StateHandler handler)   { on_disconnect_ = std::move(handler); }
     void start();
     void stop();
 

@@ -111,10 +111,10 @@ void LineBuffer::sanitize_from(std::size_t pos) {
 
 // Bổ sung log: thêm ... nếu bị cắt, thêm hậu tố src=..., rồi \n.
 void LineBuffer::finish(const char* suffix) {
-    const auto put = [this](const char* s, std::size_t max) {
-        const std::size_t n = std::min(std::strlen(s), max);
-        std::memcpy(buf_ + len_, s, n);
-        len_ += n;
+    const auto put = [this](const char* text, std::size_t max_len) {
+        const std::size_t count = std::min(std::strlen(text), max_len);
+        std::memcpy(buf_ + len_, text, count);
+        len_ += count;
     };
 
     if (truncated_) put("...", 3);
@@ -122,8 +122,8 @@ void LineBuffer::finish(const char* suffix) {
     buf_[len_++] = '\n';
 }
 
-char level_letter(Level lv) {
-    switch (lv) {
+char level_letter(Level level) {
+    switch (level) {
     case Level::err:     return 'E';
     case Level::warning: return 'W';
     case Level::notice:  return 'N';
@@ -137,8 +137,8 @@ char level_letter(Level lv) {
  * + err/warning: cần biết lỗi phát sinh ở đâu trong code.
  * + debug: đang gỡ lỗi nên cần vị trí.
  */
-bool shows_source(Level lv) {
-    return lv == Level::err || lv == Level::warning || lv == Level::debug;
+bool shows_source(Level level) {
+    return level == Level::err || level == Level::warning || level == Level::debug;
 }
 
 /* Hàm chỉ lấy phần log sau dấu "/" cuối cùng
@@ -166,41 +166,41 @@ bool stderr_is_journal() {
 /* Hàm in hai loại thời gian: giờ thực để biết sự kiện xảy ra lúc nào và giờ monotonic
  * để đo khoảng cách giữa các sự kiện.
  */
-void append_timestamp(LineBuffer& b) {
+void append_timestamp(LineBuffer& line) {
     timespec wall{};
     timespec mono{};
     clock_gettime(CLOCK_REALTIME, &wall);
     clock_gettime(CLOCK_MONOTONIC, &mono);
 
-    tm t{};
-    localtime_r(&wall.tv_sec, &t);
+    tm local{};
+    localtime_r(&wall.tv_sec, &local);
 
-    b.append("%04d-%02d-%02d %02d:%02d:%02d.%03ld [%6lld.%03ld] ",
-             t.tm_year + 1900, t.tm_mon + 1, t.tm_mday, t.tm_hour, t.tm_min, t.tm_sec,
+    line.append("%04d-%02d-%02d %02d:%02d:%02d.%03ld [%6lld.%03ld] ",
+             local.tm_year + 1900, local.tm_mon + 1, local.tm_mday, local.tm_hour, local.tm_min, local.tm_sec,
              wall.tv_nsec / 1000000,
              static_cast<long long>(mono.tv_sec), mono.tv_nsec / 1000000);
 }
 
 // Chọn tiền tố theo đầu ra.
-void append_prefix(LineBuffer& b, Level lv) {
+void append_prefix(LineBuffer& line, Level level) {
     if (g_state.journal) {  // journald: <4>
-        b.append("<%d>", static_cast<int>(lv));
+        line.append("<%d>", static_cast<int>(level));
         return;
     }
-    append_timestamp(b);
-    b.append("%c ", level_letter(lv));  // terminal: 2026-... [ 12.3] W
+    append_timestamp(line);
+    line.append("%c ", level_letter(level));  // terminal: 2026-... [ 12.3] W
 }
 
 // Ghi toàn bộ buffer xuống fd
-void write_all(int fd, const char* p, std::size_t n) {
-    while (n > 0) {
-        const ssize_t w = ::write(fd, p, n);
-        if (w < 0) {
+void write_all(int fd, const char* data, std::size_t size) {
+    while (size > 0) {
+        const ssize_t written = ::write(fd, data, size);
+        if (written < 0) {
             if (errno == EINTR) continue;
             return;
         }
-        p += w;
-        n -= static_cast<std::size_t>(w);
+        data += written;
+        size -= static_cast<std::size_t>(written);
     }
 }
 
@@ -213,9 +213,9 @@ void init() {
     const char* env = std::getenv("SENSORNODE_LOG_LEVEL");
     if (!env) return;
 
-    Level lv;
-    if (parse_level(env, lv)) {
-        g_state.max = lv;
+    Level level;
+    if (parse_level(env, level)) {
+        g_state.max = level;
     } else {
         SN_LOG_WARN("log", "invalid level ignored env=SENSORNODE_LOG_LEVEL value=%s using=%s",
                     quote(env).c_str(), level_name(g_state.max));
@@ -226,12 +226,12 @@ void set_level(Level max) { g_state.max = max; }
 
 Level level() { return g_state.max; }
 
-bool enabled(Level lv) {
-    return static_cast<int>(lv) <= static_cast<int>(g_state.max);
+bool enabled(Level level) {
+    return static_cast<int>(level) <= static_cast<int>(g_state.max);
 }
 
-const char* level_name(Level lv) {
-    switch (lv) {
+const char* level_name(Level level) {
+    switch (level) {
     case Level::err:     return "err";
     case Level::warning: return "warning";
     case Level::notice:  return "notice";
@@ -242,9 +242,9 @@ const char* level_name(Level lv) {
 }
 
 bool parse_level(std::string_view name, Level& out) {
-    for (const Level lv : {Level::err, Level::warning, Level::notice, Level::info, Level::debug}) {
-        if (name == level_name(lv)) {
-            out = lv;
+    for (const Level level : {Level::err, Level::warning, Level::notice, Level::info, Level::debug}) {
+        if (name == level_name(level)) {
+            out = level;
             return true;
         }
     }
@@ -252,55 +252,55 @@ bool parse_level(std::string_view name, Level& out) {
 }
 
 // Dựng một dòng log hoàn chỉnh rồi ghi ra stderr bằng một lần write. 
-void write(Level lv, const char* component, const char* file, int line, const char* fmt, ...) {
+void write(Level level, const char* component, const char* file, int source_line, const char* fmt, ...) {
     const int saved_errno = errno;
 
-    LineBuffer b;
-    append_prefix(b, lv);
-    b.append("%s: ", component);
+    LineBuffer buffer;
+    append_prefix(buffer, level);
+    buffer.append("%s: ", component);
 
-    const std::size_t body = b.size();
+    const std::size_t body = buffer.size();
     va_list ap;
     va_start(ap, fmt);
-    b.vappend(fmt, ap);
+    buffer.vappend(fmt, ap);
     va_end(ap);
-    b.sanitize_from(body);
+    buffer.sanitize_from(body);
 
     char src[96] = "";
-    if (shows_source(lv)) {
-        std::snprintf(src, sizeof src, " src=%s:%d", basename_of(file), line);
+    if (shows_source(level)) {
+        std::snprintf(src, sizeof src, " src=%s:%d", basename_of(file), source_line);
     }
-    b.finish(src);
+    buffer.finish(src);
 
-    write_all(STDERR_FILENO, b.data(), b.size());
+    write_all(STDERR_FILENO, buffer.data(), buffer.size());
     errno = saved_errno;
 }
 
 /* Biến một chuỗi lấy từ bên ngoài thành một giá trị nằm gọn trong dấu ngoặc kép
  * để chuỗi đó không thể phá vỡ cấu trúc dòng log.
  */
-std::string quote(std::string_view s, std::size_t max_len) {
-    const bool cut = s.size() > max_len;
-    if (cut) s = s.substr(0, max_len);
+std::string quote(std::string_view text, std::size_t max_len) {
+    const bool cut = text.size() > max_len;
+    if (cut) text = text.substr(0, max_len);
 
     std::string out;
-    out.reserve(s.size() + 8);
+    out.reserve(text.size() + 8);
     out += '"';
-    for (const char c : s) {
-        switch (c) {
+    for (const char ch : text) {
+        switch (ch) {
         case '"':  out += "\\\""; break;
         case '\\': out += "\\\\"; break;
         case '\n': out += "\\n";  break;
         case '\r': out += "\\r";  break;
         case '\t': out += "\\t";  break;
         default: {
-            const auto uc = static_cast<unsigned char>(c);
-            if (uc < 0x20 || uc == 0x7f) {
+            const auto byte = static_cast<unsigned char>(ch);
+            if (byte < 0x20 || byte == 0x7f) {
                 char hex[5];
-                std::snprintf(hex, sizeof hex, "\\x%02x", uc);
+                std::snprintf(hex, sizeof hex, "\\x%02x", byte);
                 out += hex;
             } else {
-                out += c;
+                out += ch;
             }
         }
         }

@@ -11,7 +11,7 @@ namespace sensornode::ota {
 
 enum class OtaState { idle, downloading, installing, done, failed, rebooting };
 
-const char* state_name(OtaState s);
+const char* state_name(OtaState state);
 
 enum class EventType {
     install,

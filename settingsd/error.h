@@ -12,8 +12,8 @@ enum class SettingsError {
     save_failed,
 };
 
-inline const char* error_name(SettingsError e) {
-    switch (e) {
+inline const char* error_name(SettingsError error) {
+    switch (error) {
     case SettingsError::none:            return "";
     case SettingsError::invalid_json:    return "invalid json";
     case SettingsError::missing_cmd:     return "missing cmd";

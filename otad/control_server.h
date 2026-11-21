@@ -14,11 +14,12 @@ namespace sensornode::ota {
 // Nối control socket với OtaManager: nhận lệnh, thực thi, gửi reply và event.
 class ControlServer {
 public:
-    using CheckHandler = std::function<void(std::function<void(OtaError)> done)>;
+    using CheckResultHandler = std::function<void(OtaError)>;
+    using CheckHandler       = std::function<void(CheckResultHandler on_result)>;
 
     ControlServer(EventLoop& loop, const std::string& path, const SystemInfo& sys, OtaManager& ota);
 
-    void on_check(CheckHandler h) { on_check_ = std::move(h); }
+    void on_check(CheckHandler handler) { on_check_ = std::move(handler); }
 
     void broadcast(OtaChange change, const Snapshot& ota);
     void broadcast_system(const SystemStatus& sys);
