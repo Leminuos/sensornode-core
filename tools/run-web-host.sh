@@ -27,8 +27,8 @@ WORK_DIR="${WORK_DIR:-/tmp/sn-web}"
 PORT="${PORT:-8090}"
 MQTT_PORT=18830
 
-for b in telemetryd/sensornode-telemetryd settingsd/sensornode-settingsd otad/sensornode-otad \
-         powerd/sensornode-powerd webd/sensornode-webd; do
+for b in src/telemetryd/sensornode-telemetryd src/settingsd/sensornode-settingsd src/otad/sensornode-otad \
+         src/powerd/sensornode-powerd src/webd/sensornode-webd; do
     [[ -x "${BUILD_DIR}/${b}" ]] || die "missing ${BUILD_DIR}/${b}, build on host first"
 done
 [[ -f "${WEB_DIR}/index.html" ]] || die "missing ${WEB_DIR}/index.html"
@@ -54,17 +54,17 @@ start() {
 printf 'listener %s 127.0.0.1\nallow_anonymous true\n' "${MQTT_PORT}" >"${WORK_DIR}/mosquitto.conf"
 start mosquitto "$(command -v mosquitto || echo /usr/sbin/mosquitto)" -c "${WORK_DIR}/mosquitto.conf"
 
-start settingsd "${BUILD_DIR}/settingsd/sensornode-settingsd" \
+start settingsd "${BUILD_DIR}/src/settingsd/sensornode-settingsd" \
     -s "${WORK_DIR}/settings.sock" -S "${WORK_DIR}/settings.json"
 sleep 0.3
-start telemetryd "${BUILD_DIR}/telemetryd/sensornode-telemetryd" -f \
+start telemetryd "${BUILD_DIR}/src/telemetryd/sensornode-telemetryd" -f \
     -s "${WORK_DIR}/telemetry.sock" -d "${WORK_DIR}/telemetry.db" \
     --settings-socket "${WORK_DIR}/settings.sock" -m 127.0.0.1 -p "${MQTT_PORT}" -n hostnode
-start otad "${BUILD_DIR}/otad/sensornode-otad" -f -m 127.0.0.1 -P "${MQTT_PORT}" -n hostnode \
+start otad "${BUILD_DIR}/src/otad/sensornode-otad" -f -m 127.0.0.1 -P "${MQTT_PORT}" -n hostnode \
     -r true -S "${WORK_DIR}/settings.sock" -u "${WORK_DIR}/upload" $(python3 -c "import sys; sys.path.insert(0, '${REPO_ROOT}/tests/otad'); import otadenv; print(' '.join(otadenv.otad_args('${WORK_DIR}/ota')))")
-start powerd "${BUILD_DIR}/powerd/sensornode-powerd" -s "${WORK_DIR}/power.sock" -r true
+start powerd "${BUILD_DIR}/src/powerd/sensornode-powerd" -s "${WORK_DIR}/power.sock" -r true
 sleep 0.5
-start webd "${BUILD_DIR}/webd/sensornode-webd" -p "${PORT}" -w "${WEB_DIR}" -d "${WORK_DIR}/telemetry.db" \
+start webd "${BUILD_DIR}/src/webd/sensornode-webd" -p "${PORT}" -w "${WEB_DIR}" -d "${WORK_DIR}/telemetry.db" \
     --telemetry-socket "${WORK_DIR}/telemetry.sock" --settings-socket "${WORK_DIR}/settings.sock" \
     --ota-socket "${WORK_DIR}/ota/ota.sock" --power-socket "${WORK_DIR}/power.sock" \
     --data-dir "${WORK_DIR}" --upload-dir "${WORK_DIR}/upload" --wpa-local "${WORK_DIR}"

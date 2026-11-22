@@ -29,7 +29,7 @@ import otadenv  # noqa: E402
 
 FAKE = os.path.join(HERE, "fake-swupdate")
 FAKE_REBOOT = os.path.join(HERE, "fake-reboot")
-OTAD = os.path.join(REPO, "build", "otad", "sensornode-otad")
+OTAD = os.path.join(REPO, "build", "src", "otad", "sensornode-otad")
 WORKDIR = os.path.join(REPO, "build", "otad-smoke")
 SUN_PATH_MAX = 107
 MOSQUITTO = shutil.which("mosquitto") or "/usr/sbin/mosquitto"

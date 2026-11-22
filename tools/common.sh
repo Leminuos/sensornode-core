@@ -11,8 +11,8 @@ BOARD_USER="${BOARD_USER:-root}"
 REMOTE_DIR="${REMOTE_DIR:-/data/sensornode-core}"
 SSH_OPTS="${SSH_OPTS:--o StrictHostKeyChecking=accept-new -o ConnectTimeout=8}"
 BINS=(
-    telemetryd/sensornode-telemetryd
-    otad/sensornode-otad
+    src/telemetryd/sensornode-telemetryd
+    src/otad/sensornode-otad
 )
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"

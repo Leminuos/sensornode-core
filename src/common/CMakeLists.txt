@@ -13,7 +13,7 @@ add_library(sensornode_common STATIC
     wpa_client.cpp
 )
 
-target_include_directories(sensornode_common PUBLIC ${PROJECT_SOURCE_DIR})
+target_include_directories(sensornode_common PUBLIC ${PROJECT_SOURCE_DIR}/src)
 
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MOSQUITTO REQUIRED IMPORTED_TARGET libmosquitto)

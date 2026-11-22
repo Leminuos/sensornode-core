@@ -12,7 +12,7 @@ set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
 repo=$(cd "$here/../.." && pwd)
-bin=${OTAD_BIN:-$repo/build/otad/sensornode-otad}
+bin=${OTAD_BIN:-$repo/build/src/otad/sensornode-otad}
 dir=${OTAD_TEST_DIR:-$repo/build/otad-test}
 
 if [ ! -x "$bin" ]; then

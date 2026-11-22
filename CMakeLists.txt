@@ -33,12 +33,12 @@ add_custom_target(sensornode_git_version
     BYPRODUCTS ${SENSORNODE_GENERATED_DIR}/git_version.h
 )
 
-add_subdirectory(common)
-add_subdirectory(telemetryd)
-add_subdirectory(otad)
-add_subdirectory(settingsd)
-add_subdirectory(powerd)
-add_subdirectory(webd)
+add_subdirectory(src/common)
+add_subdirectory(src/telemetryd)
+add_subdirectory(src/otad)
+add_subdirectory(src/settingsd)
+add_subdirectory(src/powerd)
+add_subdirectory(src/webd)
 add_subdirectory(systemd)
 
 enable_testing()
