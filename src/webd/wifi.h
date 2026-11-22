@@ -1,7 +1,7 @@
 #pragma once
 
-#include "common/timer.h"
-#include "common/wpa_client.h"
+#include "common/core/timer.h"
+#include "common/wpa/wpa_client.h"
 #include "webd/error.h"
 
 #include <nlohmann/json.hpp>

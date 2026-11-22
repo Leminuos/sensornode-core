@@ -1,6 +1,6 @@
 #include "webd/wifi.h"
 
-#include "common/log.h"
+#include "common/core/log.h"
 
 #include <algorithm>
 #include <cctype>

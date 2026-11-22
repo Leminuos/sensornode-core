@@ -1,7 +1,7 @@
 #include "otad/installer.h"
 
-#include "common/log.h"
-#include "common/process.h"
+#include "common/core/log.h"
+#include "common/core/process.h"
 #include "otad/swupdate_progress.h"
 
 #include <exception>

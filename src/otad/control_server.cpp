@@ -1,6 +1,6 @@
 #include "otad/control_server.h"
 
-#include "common/log.h"
+#include "common/core/log.h"
 
 #include <cinttypes>
 

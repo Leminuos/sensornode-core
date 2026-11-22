@@ -1,8 +1,8 @@
-#include "common/event_loop.h"
-#include "common/log.h"
-#include "common/signal_fd.h"
-#include "common/systemd.h"
-#include "common/unix_server.h"
+#include "common/core/event_loop.h"
+#include "common/core/log.h"
+#include "common/core/signal_fd.h"
+#include "common/core/systemd.h"
+#include "common/ipc/unix_server.h"
 #include "settingsd/protocol.h"
 #include "settingsd/store.h"
 

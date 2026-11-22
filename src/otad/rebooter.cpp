@@ -1,6 +1,6 @@
 #include "otad/rebooter.h"
 
-#include "common/log.h"
+#include "common/core/log.h"
 
 #include <exception>
 

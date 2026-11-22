@@ -12,8 +12,8 @@
  * và chỉ ping khi health check của daemon trả về true.
  */
 
-#include "common/systemd.h"
-#include "common/log.h"
+#include "common/core/systemd.h"
+#include "common/core/log.h"
 
 #include <sys/socket.h>
 #include <sys/un.h>

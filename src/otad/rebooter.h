@@ -1,6 +1,6 @@
 #pragma once
 
-#include "common/process.h"
+#include "common/core/process.h"
 #include "otad/ota_types.h"
 
 #include <string>

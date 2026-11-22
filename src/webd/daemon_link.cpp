@@ -1,6 +1,6 @@
 #include "webd/daemon_link.h"
 
-#include "common/log.h"
+#include "common/core/log.h"
 
 namespace sensornode::web {
 

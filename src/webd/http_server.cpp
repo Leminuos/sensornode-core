@@ -7,8 +7,8 @@
 
 #include "webd/http_server.h"
 
-#include "common/event_loop.h"
-#include "common/log.h"
+#include "common/core/event_loop.h"
+#include "common/core/log.h"
 
 #include <arpa/inet.h>
 #include <fcntl.h>

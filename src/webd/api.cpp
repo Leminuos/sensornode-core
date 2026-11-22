@@ -1,6 +1,6 @@
 #include "webd/api.h"
 
-#include "common/log.h"
+#include "common/core/log.h"
 
 #include <fcntl.h>
 #include <sys/statvfs.h>

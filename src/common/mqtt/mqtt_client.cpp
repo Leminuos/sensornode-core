@@ -1,6 +1,6 @@
-#include "common/mqtt_client.h"
-#include "common/event_loop.h"
-#include "common/log.h"
+#include "common/mqtt/mqtt_client.h"
+#include "common/core/event_loop.h"
+#include "common/core/log.h"
 
 #include <mosquitto.h>
 #include <sys/epoll.h>

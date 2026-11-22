@@ -1,7 +1,7 @@
 #include "telemetryd/forwarder.h"
 
-#include "common/log.h"
-#include "common/mqtt_client.h"
+#include "common/core/log.h"
+#include "common/mqtt/mqtt_client.h"
 #include "telemetryd/protocol.h"
 #include "telemetryd/storage.h"
 

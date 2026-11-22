@@ -7,7 +7,7 @@ add_executable(sensornode-powerd
 
 target_link_libraries(sensornode-powerd
     PRIVATE
-        sensornode_common
+        common_ipc
         nlohmann_json::nlohmann_json
 )
 

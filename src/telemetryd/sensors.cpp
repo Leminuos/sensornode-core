@@ -4,7 +4,7 @@
 #include "telemetryd/drivers/i2c_dev.h"
 #include "telemetryd/drivers/sht30.h"
 
-#include "common/log.h"
+#include "common/core/log.h"
 
 #include <cmath>
 #include <cstdint>

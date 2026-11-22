@@ -1,7 +1,7 @@
 #pragma once
 
-#include "common/process.h"
-#include "common/timer.h"
+#include "common/core/process.h"
+#include "common/core/timer.h"
 #include "webd/daemon_link.h"
 #include "webd/history.h"
 #include "webd/http_server.h"

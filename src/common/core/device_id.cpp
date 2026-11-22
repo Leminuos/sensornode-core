@@ -1,4 +1,4 @@
-#include "common/device_id.h"
+#include "common/core/device_id.h"
 
 #include <unistd.h>
 

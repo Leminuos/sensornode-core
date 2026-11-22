@@ -1,7 +1,7 @@
 #include "otad/swupdate_progress.h"
 
-#include "common/event_loop.h"
-#include "common/log.h"
+#include "common/core/event_loop.h"
+#include "common/core/log.h"
 
 #include <progress_ipc.h>
 

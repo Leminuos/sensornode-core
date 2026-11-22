@@ -1,6 +1,6 @@
 #include "webd/history.h"
 
-#include "common/log.h"
+#include "common/core/log.h"
 
 #include <sqlite3.h>
 

@@ -1,6 +1,6 @@
-#include "common/unix_server.h"
-#include "common/event_loop.h"
-#include "common/log.h"
+#include "common/ipc/unix_server.h"
+#include "common/core/event_loop.h"
+#include "common/core/log.h"
 
 #include <sys/epoll.h>
 #include <sys/socket.h>

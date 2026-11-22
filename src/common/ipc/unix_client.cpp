@@ -1,7 +1,7 @@
-#include "common/unix_client.h"
+#include "common/ipc/unix_client.h"
 
-#include "common/event_loop.h"
-#include "common/log.h"
+#include "common/core/event_loop.h"
+#include "common/core/log.h"
 
 #include <sys/epoll.h>
 #include <sys/socket.h>

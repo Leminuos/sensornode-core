@@ -1,28 +1,37 @@
-add_library(sensornode_common STATIC
-    atomic_file.cpp
-    device_id.cpp
-    event_loop.cpp
-    log.cpp
-    mqtt_client.cpp
-    process.cpp
-    signal_fd.cpp
-    systemd.cpp
-    timer.cpp
-    unix_client.cpp
-    unix_server.cpp
-    wpa_client.cpp
-)
-
-target_include_directories(sensornode_common PUBLIC ${PROJECT_SOURCE_DIR}/src)
-
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(MOSQUITTO REQUIRED IMPORTED_TARGET libmosquitto)
 
-target_link_libraries(sensornode_common
-    PUBLIC  sensornode_build_flags
+add_library(common_core STATIC
+    core/atomic_file.cpp
+    core/device_id.cpp
+    core/event_loop.cpp
+    core/log.cpp
+    core/process.cpp
+    core/signal_fd.cpp
+    core/systemd.cpp
+    core/timer.cpp
+)
+target_include_directories(common_core PUBLIC ${PROJECT_SOURCE_DIR}/src)
+target_link_libraries(common_core PUBLIC sensornode_build_flags)
+target_compile_definitions(common_core PUBLIC
+    SENSORNODE_VERSION="${PROJECT_VERSION}"
+)
+
+add_library(common_ipc STATIC
+    ipc/unix_client.cpp
+    ipc/unix_server.cpp
+)
+target_link_libraries(common_ipc PUBLIC common_core)
+
+add_library(common_mqtt STATIC
+    mqtt/mqtt_client.cpp
+)
+target_link_libraries(common_mqtt
+    PUBLIC  common_core
     PRIVATE PkgConfig::MOSQUITTO
 )
 
-target_compile_definitions(sensornode_common PUBLIC
-    SENSORNODE_VERSION="${PROJECT_VERSION}"
+add_library(common_wpa STATIC
+    wpa/wpa_client.cpp
 )
+target_link_libraries(common_wpa PUBLIC common_core)

@@ -1,6 +1,6 @@
 #pragma once
 
-#include "common/unix_server.h"
+#include "common/ipc/unix_server.h"
 #include "otad/ota_manager.h"
 #include "otad/protocol.h"
 #include "otad/system_info.h"

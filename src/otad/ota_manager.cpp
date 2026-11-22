@@ -15,7 +15,7 @@
 
 #include "otad/ota_manager.h"
 
-#include "common/log.h"
+#include "common/core/log.h"
 
 #include <sys/stat.h>
 #include <unistd.h>

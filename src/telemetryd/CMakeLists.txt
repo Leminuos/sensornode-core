@@ -13,7 +13,7 @@ find_package(nlohmann_json 3.10 REQUIRED)
 find_package(PkgConfig REQUIRED)
 
 target_link_libraries(telemetry_core
-    PUBLIC  sensornode_common
+    PUBLIC  common_ipc common_mqtt
     PRIVATE SQLite::SQLite3 nlohmann_json::nlohmann_json
 )
 

@@ -1,6 +1,6 @@
-#include "common/process.h"
-#include "common/event_loop.h"
-#include "common/log.h"
+#include "common/core/process.h"
+#include "common/core/event_loop.h"
+#include "common/core/log.h"
 
 #include <fcntl.h>
 #include <spawn.h>

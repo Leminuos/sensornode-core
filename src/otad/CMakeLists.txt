@@ -31,7 +31,8 @@ endif()
 
 target_link_libraries(sensornode-otad
     PRIVATE
-        sensornode_common
+        common_ipc
+        common_mqtt
         nlohmann_json::nlohmann_json
         PkgConfig::UBOOTENV
 )

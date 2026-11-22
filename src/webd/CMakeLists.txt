@@ -20,7 +20,8 @@ add_executable(sensornode-webd
 
 target_link_libraries(sensornode-webd
     PRIVATE
-        sensornode_common
+        common_ipc
+        common_wpa
         nlohmann_json::nlohmann_json
         PkgConfig::MICROHTTPD
         SQLite::SQLite3

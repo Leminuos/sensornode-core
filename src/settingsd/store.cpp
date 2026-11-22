@@ -1,7 +1,7 @@
 #include "settingsd/store.h"
 
-#include "common/atomic_file.h"
-#include "common/log.h"
+#include "common/core/atomic_file.h"
+#include "common/core/log.h"
 
 #include <algorithm>
 #include <cctype>
