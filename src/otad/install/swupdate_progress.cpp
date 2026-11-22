@@ -1,4 +1,4 @@
-#include "otad/swupdate_progress.h"
+#include "otad/install/swupdate_progress.h"
 
 #include "common/core/event_loop.h"
 #include "common/core/log.h"

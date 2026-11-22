@@ -7,7 +7,7 @@
 #include "common/ipc/unix_client.h"
 #include "common/mqtt/mqtt_client.h"
 #include "otad/control_server.h"
-#include "otad/installer.h"
+#include "otad/install/installer.h"
 #include "otad/manifest.h"
 #include "otad/ota_manager.h"
 #include "otad/rebooter.h"

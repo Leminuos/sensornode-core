@@ -1,6 +1,6 @@
 #pragma once
 
-#include "otad/installer.h"
+#include "otad/install/installer.h"
 #include "otad/ota_types.h"
 #include "otad/rebooter.h"
 #include "otad/rollback.h"
