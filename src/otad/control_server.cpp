@@ -16,8 +16,8 @@ UnixServer::Options make_options(const std::string& path) {
 
 } // namespace
 
-ControlServer::ControlServer(EventLoop& loop, const std::string& path, const SystemInfo& sys, OtaManager& ota)
-    : server_(loop, make_options(path)), sys_(sys), ota_(ota) {
+ControlServer::ControlServer(const std::string& path, const SystemInfo& sys, OtaManager& ota)
+    : server_(make_options(path)), sys_(sys), ota_(ota) {
     SN_LOG_INFO("ipc", "listening path=%s", path.c_str());
 
     server_.on_connect([this](UnixServer::ClientId id, const PeerCred& peer) {

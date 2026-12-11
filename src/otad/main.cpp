@@ -233,7 +233,7 @@ int main(int argc, char* argv[])
             SN_LOG_WARN("sys", "read failed source=%s: %s", e.source, e.message.c_str());
         }
 
-        sensornode::EventLoop loop;
+        auto& loop = sensornode::EventLoop::instance();
 
         loop.add(signals.getfd(), EPOLLIN, [&](std::uint32_t) {
             signals.drain([&](int signo) {
@@ -256,14 +256,14 @@ int main(int argc, char* argv[])
 
         std::unique_ptr<sensornode::ota::Installer> installer;
         if (cfg.fake_installer) {
-            installer = sensornode::ota::make_fake_installer(loop);
+            installer = sensornode::ota::make_fake_installer();
             SN_LOG_INFO("ota", "installer=fake");
         } else {
-            installer = sensornode::ota::make_swupdate_installer(loop, cfg.swupdate_tool, cfg.progress_sock);
+            installer = sensornode::ota::make_swupdate_installer(cfg.swupdate_tool, cfg.progress_sock);
             SN_LOG_INFO("ota", "installer=swupdate tool=%s progress=%s", cfg.swupdate_tool.c_str(), cfg.progress_sock.c_str());
         }
 
-        auto rebooter = std::make_unique<sensornode::ota::Rebooter>(loop, split_words(cfg.reboot_cmd));
+        auto rebooter = std::make_unique<sensornode::ota::Rebooter>(split_words(cfg.reboot_cmd));
         sensornode::ota::OtaManager ota(std::move(installer), std::move(rebooter), sys, st, cfg.pending_file);
         ota.set_force_update(cfg.force_update);
         ota.set_upload_dir(cfg.upload_dir);
@@ -276,7 +276,7 @@ int main(int argc, char* argv[])
                 " sw_version=" + or_unknown(st.sw_version) + " slot=" + or_unknown(st.running_slot));
         };
 
-        sensornode::ota::ControlServer control(loop, cfg.socket_path, sys, ota);
+        sensornode::ota::ControlServer control(cfg.socket_path, sys, ota);
 
         ota.on_change([&](sensornode::ota::OtaChange change, const sensornode::ota::Snapshot& snapshot) {
             control.broadcast(change, snapshot);
@@ -292,7 +292,7 @@ int main(int argc, char* argv[])
             check_waiters.clear();
             for (auto& on_result : waiters) on_result(err);
         };
-        sensornode::Timer check_timer(loop, [&](std::uint64_t) {
+        sensornode::Timer check_timer([&](std::uint64_t) {
             SN_LOG_INFO("ota", "check finished: no manifest received");
             finish_check(sensornode::ota::OtaError::none);
         });
@@ -325,7 +325,7 @@ int main(int argc, char* argv[])
             mopts.host      = host;
             mopts.port      = port;
             mopts.client_id = "otad-" + cfg.node_id;
-            mqtt = std::make_unique<sensornode::MqttClient>(loop, mopts);
+            mqtt = std::make_unique<sensornode::MqttClient>(mopts);
 
             mqtt->subscribe(cfg.mqtt_topic, 1);
             mqtt->on_connect([&]() {
@@ -370,7 +370,7 @@ int main(int argc, char* argv[])
 
         std::unique_ptr<sensornode::UnixClient> settings;
         if (!cfg.settings_socket.empty()) {
-            settings = std::make_unique<sensornode::UnixClient>(loop, cfg.settings_socket);
+            settings = std::make_unique<sensornode::UnixClient>(cfg.settings_socket);
             settings->on_line([&](const std::string& line) {
                 const auto msg = nlohmann::json::parse(line, nullptr, false);
                 if (msg.is_discarded() || !msg.is_object()) return;
@@ -386,7 +386,7 @@ int main(int argc, char* argv[])
         }
 
         // ota-confirm-boot commit bản chạy thử mà không báo otad, nên hỏi lại U-Boot env cho tới khi xong.
-        sensornode::Timer trial_poll(loop, [&](std::uint64_t) {
+        sensornode::Timer trial_poll([&](std::uint64_t) {
             const auto now = sys.read();
             if (now.trial_boot()) return;
             SN_LOG_NOTICE("ota", "trial boot finished ustate=%s", or_unknown(now.ustate).c_str());
@@ -396,7 +396,7 @@ int main(int argc, char* argv[])
         if (st.trial_boot()) trial_poll.start_periodic(kTrialPollPeriod);
 
         // Chưa có việc background nào để kiểm tra, tick chạy được nghĩa là loop không bị kẹt.
-        sensornode::Watchdog watchdog(loop, [] { return true; });
+        sensornode::Watchdog watchdog([] { return true; });
 
         SN_LOG_NOTICE("main", "ready");
         sensornode::systemd::notify("READY=1");

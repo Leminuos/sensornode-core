@@ -108,7 +108,7 @@ int main(int argc, char* argv[])
 
         SN_LOG_NOTICE("main", "starting version=%s git=%s pid=%d", SENSORNODE_VERSION, SENSORNODE_GIT, static_cast<int>(getpid()));
 
-        sensornode::EventLoop loop;
+        auto& loop = sensornode::EventLoop::instance();
 
         loop.add(signals.getfd(), EPOLLIN, [&](std::uint32_t) {
             signals.drain([&](int signo) {
@@ -129,12 +129,12 @@ int main(int argc, char* argv[])
             });
         });
 
-        sensornode::settings::Store store(loop, cfg.settings);
+        sensornode::settings::Store store(cfg.settings);
         SN_LOG_INFO("settings", "path=%s", cfg.settings.c_str());
 
         sensornode::UnixServer::Options sopts;
         sopts.path = cfg.socket_path;
-        sensornode::UnixServer server(loop, sopts);
+        sensornode::UnixServer server(sopts);
         SN_LOG_INFO("ipc", "listening path=%s", sopts.path.c_str());
 
         server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& peer) {
@@ -154,7 +154,7 @@ int main(int argc, char* argv[])
             if (!event.empty()) server.broadcast(event);
         });
 
-        sensornode::Watchdog watchdog(loop, [] { return true; });
+        sensornode::Watchdog watchdog([] { return true; });
 
         SN_LOG_NOTICE("main", "ready");
         sensornode::systemd::notify("READY=1");

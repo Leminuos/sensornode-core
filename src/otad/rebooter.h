@@ -6,15 +6,11 @@
 #include <string>
 #include <vector>
 
-namespace sensornode {
-class EventLoop;
-}
-
 namespace sensornode::ota {
 
 class Rebooter {
 public:
-    Rebooter(EventLoop& loop, std::vector<std::string> argv);
+    explicit Rebooter(std::vector<std::string> argv);
 
     Rebooter(const Rebooter&) = delete;
     Rebooter& operator=(const Rebooter&) = delete;

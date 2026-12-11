@@ -285,8 +285,8 @@ struct HttpServer::Callbacks {
     }
 };
 
-HttpServer::HttpServer(EventLoop& loop, Options opts)
-    : loop_(loop), opts_(std::move(opts)), timer_(loop, [this](std::uint64_t) { run(); }) {
+HttpServer::HttpServer(Options opts)
+    : opts_(std::move(opts)), timer_([this](std::uint64_t) { run(); }) {
     
     // Tạo địa chỉ IPv4 để bind
     sockaddr_in addr{};
@@ -318,12 +318,12 @@ HttpServer::HttpServer(EventLoop& loop, Options opts)
 
     // Đăng ký epoll fd của MHD vào EventLoop
     epoll_fd_ = info->epoll_fd;
-    loop_.add(epoll_fd_, EPOLLIN, [this](std::uint32_t) { run(); });
+    EventLoop::instance().add(epoll_fd_, EPOLLIN, [this](std::uint32_t) { run(); });
     run();
 }
 
 HttpServer::~HttpServer() {
-    loop_.remove(epoll_fd_);
+    EventLoop::instance().remove(epoll_fd_);
     // MHD không dừng được khi còn connection bị suspend.
     for (auto& st : suspended_) {
         if (st->conn && st->suspended) {

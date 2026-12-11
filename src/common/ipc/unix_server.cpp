@@ -97,20 +97,20 @@ void reject_client(int fd, const PeerCred& cred, const char* reason) {
 
 } // namespace
 
-UnixServer::UnixServer(EventLoop& loop, Options opts)
-    : loop_(loop), opts_(std::move(opts)) {
+UnixServer::UnixServer(Options opts)
+    : opts_(std::move(opts)) {
     open_listener();
 }
 
 UnixServer::~UnixServer() {
     // Gỡ các fd còn tồn đọng khỏi EventLoop
     for (const auto& kv : clients_) {
-        loop_.remove(kv.second->fd);
+        EventLoop::instance().remove(kv.second->fd);
         ::close(kv.second->fd);
     }
     clients_.clear();
 
-    loop_.remove(listen_fd_);
+    EventLoop::instance().remove(listen_fd_);
     ::close(listen_fd_);
 
     /* Chỉ unlink file socket nếu inode trùng với lúc tạo. Nếu trong lúc chạy có ai xoá file
@@ -136,7 +136,7 @@ void UnixServer::open_listener() {
         /* Đăng ký với EventLoop, event được trigger khi listen fd có EPOLLIN,
          * tức là có kết nối đang chờ
          */
-        loop_.add(listen_fd_, EPOLLIN, [this](std::uint32_t) { accept_clients(); });
+        EventLoop::instance().add(listen_fd_, EPOLLIN, [this](std::uint32_t) { accept_clients(); });
     } catch (...) {
         ::close(listen_fd_);
         if (sock_ino_ != 0) unlink(opts_.path.c_str());
@@ -183,7 +183,7 @@ void UnixServer::add_client(int fd) {
 
     const ClientId id = next_id_++;
     try {
-        loop_.add(fd, EPOLLIN, [this, id](std::uint32_t ev) { on_client_ready(id, ev); });
+        EventLoop::instance().add(fd, EPOLLIN, [this, id](std::uint32_t ev) { on_client_ready(id, ev); });
     } catch (...) {
         ::close(fd);
         throw;
@@ -306,7 +306,7 @@ bool UnixServer::finish_io(ClientId id) {
     if (!c->out.empty())  want |= EPOLLOUT;
 
     if (want != c->events) {
-        loop_.modify(c->fd, want);
+        EventLoop::instance().modify(c->fd, want);
         c->events = want;
     }
     return true;
@@ -343,7 +343,7 @@ void UnixServer::close(ClientId id, const char* reason) {
     const auto it = clients_.find(id);
     if (it == clients_.end()) return;
 
-    loop_.remove(it->second->fd);
+    EventLoop::instance().remove(it->second->fd);
     ::close(it->second->fd);
     clients_.erase(it);
 

@@ -81,10 +81,10 @@ std::chrono::microseconds watchdog_timeout() {
 
 } // namespace systemd
 
-Watchdog::Watchdog(EventLoop& loop, HealthCheck healthy)
+Watchdog::Watchdog(HealthCheck healthy)
     : healthy_(std::move(healthy)),
       timeout_(systemd::watchdog_timeout()),
-      timer_(loop, [this](std::uint64_t) { on_tick(); }) {
+      timer_([this](std::uint64_t) { on_tick(); }) {
     if (!enabled()) {
         SN_LOG_INFO("systemd", "watchdog disabled");
         return;

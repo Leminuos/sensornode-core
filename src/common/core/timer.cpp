@@ -37,8 +37,8 @@ namespace {
     }
 } // namespace
 
-Timer::Timer(EventLoop& loop, ExpireHandler on_expire)
-    : loop_(loop), on_expire_(std::move(on_expire)) {
+Timer::Timer(ExpireHandler on_expire)
+    : on_expire_(std::move(on_expire)) {
 
     /* Khởi tạo timer với 3 flag:
      * + CLOCK_MONOTONIC: dùng đồng hồ monotonic. Nếu giờ hệ thống bị chỉnh, timer không bị ảnh hưởng.
@@ -50,7 +50,7 @@ Timer::Timer(EventLoop& loop, ExpireHandler on_expire)
 
     try {
         // Đăng ký fd với event loop: khi timer timeout thì gọi on_readable().
-        loop_.add(fd_, EPOLLIN, [this](std::uint32_t) { on_readable(); });
+        EventLoop::instance().add(fd_, EPOLLIN, [this](std::uint32_t) { on_readable(); });
     } catch (...) {
         close(fd_);
         throw;
@@ -58,7 +58,7 @@ Timer::Timer(EventLoop& loop, ExpireHandler on_expire)
 }
 
 Timer::~Timer() {
-    loop_.remove(fd_);
+    EventLoop::instance().remove(fd_);
     close(fd_);
 }
 

@@ -202,7 +202,7 @@ int main(int argc, char *argv[]) {
                     cfg.node_id.c_str(), static_cast<long long>(cfg.interval.count()),
                     sensornode::log::level_name(sensornode::log::level()));
 
-        sensornode::EventLoop loop;
+        auto& loop = sensornode::EventLoop::instance();
 
         loop.add(signals.getfd(), EPOLLIN, [&](std::uint32_t) {
             signals.drain([&](int signo) {
@@ -245,7 +245,7 @@ int main(int argc, char *argv[]) {
 
         sensornode::UnixServer::Options sopts;
         sopts.path = cfg.socket_path;
-        sensornode::UnixServer server(loop, sopts);
+        sensornode::UnixServer server(sopts);
         SN_LOG_INFO("ipc", "listening path=%s", sopts.path.c_str());
 
         server.on_connect([&](sensornode::UnixServer::ClientId id, const sensornode::PeerCred& peer) {
@@ -298,7 +298,7 @@ int main(int argc, char *argv[]) {
 
         // Lúc gửi bù, PUBACK về liên tục nên gộp event mqtt lại, mỗi giây tối đa một lần.
         bool mqtt_report_pending = false;
-        sensornode::Timer mqtt_report(loop, [&](std::uint64_t) {
+        sensornode::Timer mqtt_report([&](std::uint64_t) {
             mqtt_report_pending = false;
             server.broadcast(sensornode::make_mqtt_event(mqtt_status()));
         });
@@ -327,8 +327,8 @@ int main(int argc, char *argv[]) {
             mopts.client_id    = "telemetryd-" + cfg.node_id;
             mopts.will_topic   = status_topic;
             mopts.will_payload = "offline";
-            mqtt = std::make_unique<sensornode::MqttClient>(loop, mopts);
-            forwarder = std::make_unique<sensornode::Forwarder>(loop, storage, *mqtt, telemetry_topic);
+            mqtt = std::make_unique<sensornode::MqttClient>(mopts);
+            forwarder = std::make_unique<sensornode::Forwarder>(storage, *mqtt, telemetry_topic);
             forwarder->on_progress(report_mqtt_later);
 
             mqtt->on_connect([&]() {
@@ -360,7 +360,7 @@ int main(int argc, char *argv[]) {
         sensornode::UnixServer::ClientId probe_client = 0;
         nlohmann::json probe_reply;
         bool probe_active = false;
-        sensornode::Timer probe_cleanup(loop, [&](std::uint64_t) { probe.reset(); });
+        sensornode::Timer probe_cleanup([&](std::uint64_t) { probe.reset(); });
         using sensornode::telemetry::TelemetryError;
         const auto finish_probe = [&](const char* detail, TelemetryError err) {
             if (!probe_active) return;
@@ -371,7 +371,7 @@ int main(int argc, char *argv[]) {
             // Không huỷ client ngay trong callback của chính nó.
             probe_cleanup.start_oneshot(std::chrono::nanoseconds(1));
         };
-        sensornode::Timer probe_timeout(loop, [&](std::uint64_t) { finish_probe(nullptr, TelemetryError::timeout); });
+        sensornode::Timer probe_timeout([&](std::uint64_t) { finish_probe(nullptr, TelemetryError::timeout); });
         start_mqtt_test = [&](sensornode::UnixServer::ClientId id, sensornode::MqttTestRequest req) {
             if (probe_active || probe) {
                 server.send(id, sensornode::make_mqtt_test_reply(std::move(req.reply), nullptr, TelemetryError::busy));
@@ -386,7 +386,7 @@ int main(int argc, char *argv[]) {
             popts.port      = req.port;
             popts.client_id = "telemetryd-" + cfg.node_id + "-test";
             try {
-                probe = std::make_unique<sensornode::MqttClient>(loop, popts);
+                probe = std::make_unique<sensornode::MqttClient>(popts);
                 probe->on_connect([&]() { finish_probe(nullptr, TelemetryError::none); });
                 probe->on_disconnect([&](const char* reason, std::chrono::seconds) {
                     finish_probe(reason, TelemetryError::mqtt_failed);
@@ -401,7 +401,7 @@ int main(int argc, char *argv[]) {
         bool measuring = false;
         auto last_sample_at = sensornode::monotonic_now();
 
-        sensornode::Timer measure_done(loop, [&](std::uint64_t) {
+        sensornode::Timer measure_done([&](std::uint64_t) {
             measuring = false;
             last_sample_at = sensornode::monotonic_now();
             sensornode::Sample s;
@@ -443,7 +443,7 @@ int main(int argc, char *argv[]) {
             measure_done.start_oneshot(sensornode::kMeasureTime);
         };
 
-        sensornode::Timer tick(loop, [&](std::uint64_t expirations) {
+        sensornode::Timer tick([&](std::uint64_t expirations) {
             if (expirations > 1) {
                 SN_LOG_WARN("main", "ticks missed count=%" PRIu64 " interval=%lldms",
                             expirations - 1, static_cast<long long>(cfg.interval.count()));
@@ -464,7 +464,7 @@ int main(int argc, char *argv[]) {
                         st.hours_aggregated, st.raw_purged, st.hourly_purged, static_cast<long long>(ms));
         };
 
-        sensornode::Timer maintenance(loop, [&](std::uint64_t) { run_maintenance(); });
+        sensornode::Timer maintenance([&](std::uint64_t) { run_maintenance(); });
 
         // Chạy ngay khi khởi động, không đợi hết chu kỳ đầu.
         start_measurement();
@@ -473,7 +473,7 @@ int main(int argc, char *argv[]) {
         maintenance.start_periodic(sensornode::kMaintenanceInterval);
 
         auto max_sample_gap = 3 * cfg.interval + sensornode::kMeasureTime;
-        sensornode::Watchdog watchdog(loop, [&]() {
+        sensornode::Watchdog watchdog([&]() {
             return sensornode::monotonic_now() - last_sample_at < max_sample_gap;
         });
 
@@ -492,7 +492,7 @@ int main(int argc, char *argv[]) {
         // suốt vì người dùng đổi được từ web.
         std::unique_ptr<sensornode::UnixClient> settings;
         if (!cfg.settings_socket.empty()) {
-            settings = std::make_unique<sensornode::UnixClient>(loop, cfg.settings_socket);
+            settings = std::make_unique<sensornode::UnixClient>(cfg.settings_socket);
             settings->on_line([&](const std::string& line) {
                 const auto msg = nlohmann::json::parse(line, nullptr, false);
                 if (msg.is_discarded() || !msg.is_object()) return;

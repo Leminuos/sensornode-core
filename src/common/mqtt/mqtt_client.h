@@ -15,8 +15,6 @@ struct mosquitto_message;
 
 namespace sensornode {
 
-class EventLoop;
-
 class MqttClient {
 public:
     struct Options {
@@ -38,7 +36,7 @@ public:
     using MessageHandler    = std::function<void(const std::string& topic, std::string_view payload, bool retained)>;
     using PublishHandler    = std::function<void(int mid)>;
 
-    MqttClient(EventLoop& loop, Options opts);
+    explicit MqttClient(Options opts);
     ~MqttClient();
 
     MqttClient(const MqttClient&) = delete;
@@ -75,8 +73,6 @@ private:
     void on_socket_ready(std::uint32_t revents);
     void on_misc_tick();
     void schedule_reconnect(const char* reason);
-
-    EventLoop& loop_;
     Options    opts_;
     mosquitto* mosq_ = nullptr;     // Con trỏ handler
 

@@ -26,12 +26,11 @@ void ensure_lib_init() {
 } // namespace
 
 // Tạo handle mosquitto và đăng ký callback
-MqttClient::MqttClient(EventLoop& loop, Options opts)
-    : loop_(loop),
-      opts_(std::move(opts)),
+MqttClient::MqttClient(Options opts)
+    : opts_(std::move(opts)),
       backoff_(opts_.min_backoff),
-      misc_timer_(loop, [this](std::uint64_t) { on_misc_tick(); }),
-      reconnect_timer_(loop, [this](std::uint64_t) { try_connect(); }) {
+      misc_timer_([this](std::uint64_t) { on_misc_tick(); }),
+      reconnect_timer_([this](std::uint64_t) { try_connect(); }) {
 
     /* Hàm này đảm bảo chỉ khởi tạo một mosquitto duy nhất ở lần gọi đầu tiên
      * và bị huỷ khi destructor.
@@ -189,13 +188,13 @@ void MqttClient::attach_socket() {
     if (fd_ < 0) return;
 
     events_ = EPOLLIN | (mosquitto_want_write(mosq_) ? EPOLLOUT : 0u);
-    loop_.add(fd_, events_, [this](std::uint32_t ev) { on_socket_ready(ev); });
+    EventLoop::instance().add(fd_, events_, [this](std::uint32_t ev) { on_socket_ready(ev); });
 }
 
 // Gỡ socket khỏi event loop
 void MqttClient::detach_socket() {
     if (fd_ < 0) return; // kernel có thể tự gỡ nếu socket đã bị close.
-    loop_.remove(fd_);
+    EventLoop::instance().remove(fd_);
     fd_     = -1;
     events_ = 0;
 }
@@ -215,7 +214,7 @@ void MqttClient::update_events() {
      */
     const std::uint32_t want = EPOLLIN | (mosquitto_want_write(mosq_) ? EPOLLOUT : 0u);
     if (want != events_) {
-        loop_.modify(fd_, want);
+        EventLoop::instance().modify(fd_, want);
         events_ = want;
     }
 }

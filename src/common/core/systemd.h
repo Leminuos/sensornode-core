@@ -8,8 +8,6 @@
 
 namespace sensornode {
 
-class EventLoop;
-
 namespace systemd {
 
 // Gửi trạng thái cho service manager
@@ -24,7 +22,7 @@ class Watchdog {
 public:
     using HealthCheck = std::function<bool()>;
 
-    Watchdog(EventLoop& loop, HealthCheck healthy);
+    explicit Watchdog(HealthCheck healthy);
 
     Watchdog(const Watchdog&) = delete;
     Watchdog& operator=(const Watchdog&) = delete;

@@ -160,14 +160,13 @@ std::string message_of(const json& message) {
 
 } // namespace
 
-Api::Api(EventLoop& loop, HttpServer& http, History& history, Daemons daemons, Options opts)
-    : loop_(loop),
-      http_(http),
+Api::Api(HttpServer& http, History& history, Daemons daemons, Options opts)
+    : http_(http),
       history_(history),
       d_(daemons),
       opts_(std::move(opts)),
-      poll_timer_(loop, [this](std::uint64_t) { poll_system(); }),
-      ping_timer_(loop, [this](std::uint64_t) { emit("ping", {{"ts", wall_ms()}}); }) {
+      poll_timer_([this](std::uint64_t) { poll_system(); }),
+      ping_timer_([this](std::uint64_t) { emit("ping", {{"ts", wall_ms()}}); }) {
     device_ = read_device(opts_.paths);
     device_["build"]   = opts_.build;
     device_["node"]    = nullptr;
@@ -790,7 +789,7 @@ void Api::logs(const Request& req, Reply reply) {
     journal_waiters_.emplace_back(source, std::move(reply));
     if (journal_ && journal_->running()) return;
 
-    journal_ = std::make_unique<Process>(loop_);
+    journal_ = std::make_unique<Process>();
     journal_entries_.clear();
     journal_->on_output([this](const std::string& line) {
         json entry = json::parse(line, nullptr, false);

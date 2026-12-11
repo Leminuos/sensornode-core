@@ -10,14 +10,12 @@
 
 namespace sensornode {
 
-class EventLoop;
-
 class UnixClient {
 public:
     using LineHandler  = std::function<void(const std::string& line)>;
     using StateHandler = std::function<void()>;
 
-    UnixClient(EventLoop& loop, std::string path);
+    explicit UnixClient(std::string path);
     ~UnixClient();
 
     UnixClient(const UnixClient&) = delete;
@@ -40,8 +38,6 @@ private:
     void update_events();
     void lost();
     void drop();
-
-    EventLoop&  loop_;          // Tham chiếu tới event loop của daemon
     std::string path_;          // Đường dẫn socket của server
     int         fd_ = -1;       // Socket đang kết nối
     std::string in_;            // Buffer nhận

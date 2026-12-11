@@ -10,8 +10,6 @@
 
 namespace sensornode {
 
-class EventLoop;
-
 /* WpaClient giúp daemon điều khiển WiFi bằng cách nói chuyện với wpa_supplicant,
  * chương trình quản lý kết nối WiFi trên Linux.
  *
@@ -26,7 +24,7 @@ public:
     /* ctrl_path: socket của interface, vd /run/wpa_supplicant/wlan0.
      * local_dir: thư mục để client tạo socket của riêng mình
      */
-    WpaClient(EventLoop& loop, std::string ctrl_path, std::string local_dir = "/tmp");
+    explicit WpaClient(std::string ctrl_path, std::string local_dir = "/tmp");
     ~WpaClient();
 
     WpaClient(const WpaClient&) = delete;
@@ -54,8 +52,6 @@ private:
     void finish(bool replied, const std::string& reply);
     void on_cmd_readable();
     void on_event_readable();
-
-    EventLoop&  loop_;
     std::string ctrl_path_;         // Socket của wpa_supplicant, ví dụ /run/wpa_supplicant/wlan0
     std::string local_dir_;         // Thư mục để client tạo file socket riêng
     int         cmd_fd_ = -1;       // Socket lệnh

@@ -6,8 +6,8 @@
 
 namespace sensornode::ota {
 
-Rebooter::Rebooter(EventLoop& loop, std::vector<std::string> argv)
-    : proc_(loop), argv_(std::move(argv)) {
+Rebooter::Rebooter(std::vector<std::string> argv)
+    : argv_(std::move(argv)) {
     proc_.on_output([this](const std::string& line) {
         SN_LOG_INFO("reboot", "%s", line.c_str());
         last_line_ = line;

@@ -18,10 +18,6 @@
 struct MHD_Daemon;
 struct MHD_Connection;
 
-namespace sensornode {
-class EventLoop;
-}
-
 namespace sensornode::web {
 
 struct Request {
@@ -71,7 +67,7 @@ public:
     using SseOpenHandler    = std::function<void(SseId)>;
     using UploadOpenHandler = std::function<std::unique_ptr<UploadSink>(const Request&, Reply&)>;
 
-    HttpServer(EventLoop& loop, Options opts);
+    explicit HttpServer(Options opts);
     ~HttpServer();
 
     HttpServer(const HttpServer&) = delete;
@@ -97,8 +93,6 @@ private:
     bool queue(MHD_Connection* conn, int status, const std::string& body, const char* content_type);
     void run();
     void kick();
-
-    EventLoop&  loop_;
     Options     opts_;
     MHD_Daemon* daemon_ = nullptr;
     int         epoll_fd_ = -1;

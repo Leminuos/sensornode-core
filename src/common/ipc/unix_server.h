@@ -12,8 +12,6 @@
 
 namespace sensornode {
 
-class EventLoop;
-
 struct PeerCred {
     pid_t pid;
     uid_t uid;
@@ -36,7 +34,7 @@ public:
     using LineHandler       = std::function<void(ClientId, const std::string& line)>;
     using DisconnectHandler = std::function<void(ClientId, const char* reason)>;
 
-    UnixServer(EventLoop& loop, Options opts);
+    explicit UnixServer(Options opts);
     ~UnixServer();
 
     UnixServer(const UnixServer&) = delete;
@@ -72,8 +70,6 @@ private:
     bool write_pending(ClientId id);
     bool finish_io(ClientId id);
     Client* find(ClientId id);
-
-    EventLoop& loop_;
     Options    opts_;
     int        listen_fd_ = -1;
     ino_t      sock_ino_  = 0;

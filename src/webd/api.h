@@ -36,7 +36,7 @@ public:
         std::string upload_dir = "/var/lib/sensornode-ota/upload";  // Nơi lưu file .swu upload
     };
 
-    Api(EventLoop& loop, HttpServer& http, History& history, Daemons daemons, Options opts);
+    Api(HttpServer& http, History& history, Daemons daemons, Options opts);
 
     Api(const Api&) = delete;
     Api& operator=(const Api&) = delete;
@@ -77,8 +77,6 @@ private:
     void export_rows(const Request& req, Reply reply);
     void logs(const Request& req, Reply reply);
     void finish_logs(bool journal_ok);
-
-    EventLoop&  loop_;
     HttpServer& http_;
     History&    history_;
     Daemons     d_;

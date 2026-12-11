@@ -7,15 +7,11 @@
 
 struct progress_msg;
 
-namespace sensornode {
-class EventLoop;
-}
-
 namespace sensornode::ota {
 
 class ProgressClient {
 public:
-    ProgressClient(EventLoop& loop, std::string path, const EventHandler& handler);
+    ProgressClient(std::string path, const EventHandler& handler);
     ~ProgressClient();
 
     ProgressClient(const ProgressClient&) = delete;
@@ -29,8 +25,6 @@ private:
     void on_readable();
     void dispatch(const progress_msg& msg);
     void disconnect();
-
-    EventLoop&          loop_;
     std::string         path_;
     const EventHandler& handler_;
     Timer               retry_;

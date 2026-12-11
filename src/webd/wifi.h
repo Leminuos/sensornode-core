@@ -17,7 +17,7 @@ public:
     using ResultHandler = std::function<void(const nlohmann::json& result, WebError error)>;
     using StatusHandler = std::function<void(const nlohmann::json& status)>;
 
-    Wifi(EventLoop& loop, std::string ctrl_path, std::string local_dir);
+    Wifi(std::string ctrl_path, std::string local_dir);
 
     void start() { wpa_.start(); } // kết nối tới wpa_supplicant
     bool available() const noexcept { return wpa_.up(); }

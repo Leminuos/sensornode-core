@@ -12,8 +12,8 @@ namespace {
 
 class SwupdateInstaller final : public Installer {
 public:
-    SwupdateInstaller(EventLoop& loop, std::string tool, std::string progress_socket)
-        : proc_(loop), progress_(loop, std::move(progress_socket), on_event_), tool_(std::move(tool)) {
+    SwupdateInstaller(std::string tool, std::string progress_socket)
+        : progress_(std::move(progress_socket), on_event_), tool_(std::move(tool)) {
         proc_.on_output([this](const std::string& line) { handle_output(line); });
         proc_.on_exit([this](const Process::ExitStatus& status) { handle_exit(status); });
     }
@@ -56,8 +56,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<Installer> make_swupdate_installer(EventLoop& loop, std::string tool, std::string progress_socket) {
-    return std::make_unique<SwupdateInstaller>(loop, std::move(tool), std::move(progress_socket));
+std::unique_ptr<Installer> make_swupdate_installer(std::string tool, std::string progress_socket) {
+    return std::make_unique<SwupdateInstaller>(std::move(tool), std::move(progress_socket));
 }
 
 } // namespace sensornode::ota

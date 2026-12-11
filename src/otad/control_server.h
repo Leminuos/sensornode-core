@@ -17,7 +17,7 @@ public:
     using CheckResultHandler = std::function<void(OtaError)>;
     using CheckHandler       = std::function<void(CheckResultHandler on_result)>;
 
-    ControlServer(EventLoop& loop, const std::string& path, const SystemInfo& sys, OtaManager& ota);
+    ControlServer(const std::string& path, const SystemInfo& sys, OtaManager& ota);
 
     void on_check(CheckHandler handler) { on_check_ = std::move(handler); }
 

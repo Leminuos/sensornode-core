@@ -11,7 +11,8 @@ class EventLoop {
 public:
     using ReadyHandler = std::function<void(std::uint32_t revents)>;
 
-    EventLoop();
+    static EventLoop& instance();
+
     EventLoop(const EventLoop&) = delete;
     EventLoop& operator=(const EventLoop&) = delete;
 
@@ -22,6 +23,8 @@ public:
     void stop() noexcept { running_ = false; }
 
 private:
+    EventLoop();
+
     int epfd_;
     bool running_ = false;
     std::unordered_map<int, ReadyHandler> entries_;

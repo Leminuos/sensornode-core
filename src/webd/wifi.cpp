@@ -125,9 +125,9 @@ bool command_ok(bool replied, const std::string& reply) {
 
 } // namespace
 
-Wifi::Wifi(EventLoop& loop, std::string ctrl_path, std::string local_dir)
-    : wpa_(loop, std::move(ctrl_path), std::move(local_dir)),
-      wait_timer_(loop, [this](std::uint64_t) {
+Wifi::Wifi(std::string ctrl_path, std::string local_dir)
+    : wpa_(std::move(ctrl_path), std::move(local_dir)),
+      wait_timer_([this](std::uint64_t) {
           auto handler = std::move(wait_handler_);
           stop_wait();
           if (handler) handler(""); // timeout: gọi callback với sự kiện rỗng

@@ -7,16 +7,12 @@
 
 #include <string>
 
-namespace sensornode {
-class EventLoop;
-}
-
 namespace sensornode::settings {
 
 // Nguồn duy nhất của thông số người dùng đổi được. Khai báo key trong kSchema (store.cpp).
 class Store {
 public:
-    Store(EventLoop& loop, std::string path);
+    explicit Store(std::string path);
 
     Store(const Store&) = delete;
     Store& operator=(const Store&) = delete;

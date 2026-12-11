@@ -210,7 +210,7 @@ int main(int argc, char* argv[])
         SN_LOG_INFO("main", "config build=%s www=%s db=%s", cfg.build.c_str(), cfg.www_dir.c_str(),
                     cfg.db_path.c_str());
 
-        sensornode::EventLoop loop;
+        auto& loop = sensornode::EventLoop::instance();
 
         loop.add(signals.getfd(), EPOLLIN, [&](std::uint32_t) {
             signals.drain([&](int signo) {
@@ -235,14 +235,14 @@ int main(int argc, char* argv[])
         hopts.bind       = cfg.bind;
         hopts.port       = cfg.port;
         hopts.static_dir = cfg.www_dir;
-        sensornode::web::HttpServer http(loop, hopts);
+        sensornode::web::HttpServer http(hopts);
         SN_LOG_INFO("http", "listening addr=%s port=%d", cfg.bind.c_str(), cfg.port);
 
         sensornode::web::History history(cfg.db_path);
-        sensornode::web::DaemonLink telemetry(loop, "telemetryd", cfg.telemetry_socket);
-        sensornode::web::DaemonLink settings(loop, "settingsd", cfg.settings_socket);
-        sensornode::web::DaemonLink ota(loop, "otad", cfg.ota_socket);
-        sensornode::web::DaemonLink power(loop, "powerd", cfg.power_socket);
+        sensornode::web::DaemonLink telemetry("telemetryd", cfg.telemetry_socket);
+        sensornode::web::DaemonLink settings("settingsd", cfg.settings_socket);
+        sensornode::web::DaemonLink ota("otad", cfg.ota_socket);
+        sensornode::web::DaemonLink power("powerd", cfg.power_socket);
 
         sensornode::web::Api::Options aopts;
         aopts.paths      = cfg.paths;
@@ -250,11 +250,11 @@ int main(int argc, char* argv[])
         aopts.journalctl = cfg.journalctl;
         aopts.upload_dir = cfg.upload_dir;
         // wpa_supplicant gửi phản hồi tới socket của webd, nên socket không được nằm trong PrivateTmp.
-        sensornode::web::Wifi wifi(loop, cfg.wpa_ctrl_dir + "/" + cfg.paths.wifi_iface, cfg.wpa_local_dir);
-        sensornode::web::Api api(loop, http, history, {telemetry, settings, ota, power, wifi}, aopts);
+        sensornode::web::Wifi wifi(cfg.wpa_ctrl_dir + "/" + cfg.paths.wifi_iface, cfg.wpa_local_dir);
+        sensornode::web::Api api(http, history, {telemetry, settings, ota, power, wifi}, aopts);
         api.start();
 
-        sensornode::Watchdog watchdog(loop, [] { return true; });
+        sensornode::Watchdog watchdog([] { return true; });
 
         SN_LOG_NOTICE("main", "ready");
         sensornode::systemd::notify("READY=1");

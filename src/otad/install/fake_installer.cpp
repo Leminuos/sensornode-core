@@ -17,7 +17,7 @@ constexpr int  kFailAt      = 50;
 
 class FakeInstaller final : public Installer {
 public:
-    explicit FakeInstaller(EventLoop& loop) : timer_(loop, [this](std::uint64_t) { step(); }) {}
+    FakeInstaller() : timer_([this](std::uint64_t) { step(); }) {}
 
     bool start(const std::string& url) override {
         error_.clear();
@@ -61,8 +61,8 @@ private:
 
 } // namespace
 
-std::unique_ptr<Installer> make_fake_installer(EventLoop& loop) {
-    return std::make_unique<FakeInstaller>(loop);
+std::unique_ptr<Installer> make_fake_installer() {
+    return std::make_unique<FakeInstaller>();
 }
 
 } // namespace sensornode::ota

@@ -68,8 +68,6 @@ std::string Process::ExitStatus::describe() const {
     return name ? std::string("killed by SIG") + name : "killed by signal " + std::to_string(code);
 }
 
-Process::Process(EventLoop& loop) : loop_(loop) {}
-
 Process::~Process() {
     close_output();
     if (!running()) return;
@@ -78,7 +76,7 @@ Process::~Process() {
     ::kill(-pid_, SIGKILL);
     ExitStatus st;
     reap(st);
-    loop_.remove(pidfd_);
+    EventLoop::instance().remove(pidfd_);
     ::close(pidfd_);
 }
 
@@ -172,8 +170,8 @@ void Process::start(const std::vector<std::string>& argv) {
     out_fd_ = rd.release();
     partial_.clear();
 
-    loop_.add(out_fd_, EPOLLIN, [this](std::uint32_t) { read_output(); });      // Trigger khi pipe có dữ liệu
-    loop_.add(pidfd_, EPOLLIN, [this](std::uint32_t) { on_pidfd_ready(); });    // Trigger khi tiến trình con kết thúc
+    EventLoop::instance().add(out_fd_, EPOLLIN, [this](std::uint32_t) { read_output(); });      // Trigger khi pipe có dữ liệu
+    EventLoop::instance().add(pidfd_, EPOLLIN, [this](std::uint32_t) { on_pidfd_ready(); });    // Trigger khi tiến trình con kết thúc
 }
 
 void Process::kill(int signo) {
@@ -248,7 +246,7 @@ void Process::flush_partial() {
 // Gỡ pipe khỏi event loop và đóng nó
 void Process::close_output() {
     if (out_fd_ < 0) return;
-    loop_.remove(out_fd_);
+    EventLoop::instance().remove(out_fd_);
     ::close(out_fd_);
     out_fd_ = -1;
 }
@@ -286,7 +284,7 @@ void Process::on_pidfd_ready() {
     ExitStatus st;
     reap(st);
 
-    loop_.remove(pidfd_);
+    EventLoop::instance().remove(pidfd_);
     ::close(pidfd_);
     pidfd_ = -1;
     pid_   = -1;

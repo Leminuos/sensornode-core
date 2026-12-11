@@ -32,16 +32,15 @@ bool fill_addr(sockaddr_un& addr, const std::string& path) {
 
 } // namespace
 
-WpaClient::WpaClient(EventLoop& loop, std::string ctrl_path, std::string local_dir)
-    : loop_(loop),
-      ctrl_path_(std::move(ctrl_path)),
+WpaClient::WpaClient(std::string ctrl_path, std::string local_dir)
+    : ctrl_path_(std::move(ctrl_path)),
       local_dir_(std::move(local_dir)),
-      retry_timer_(loop, [this](std::uint64_t) { try_open(); }),
-      timeout_timer_(loop, [this](std::uint64_t) {
+      retry_timer_([this](std::uint64_t) { try_open(); }),
+      timeout_timer_([this](std::uint64_t) {
           SN_LOG_WARN("wpa", "no reply cmd=%s", queue_.empty() ? "?" : queue_.front().cmd.c_str());
           finish(false, "timeout");
       }),
-      ping_timer_(loop, [this](std::uint64_t) {
+      ping_timer_([this](std::uint64_t) {
           // wpa_supplicant khởi động lại thì monitor cũ mất, PING phát hiện để mở lại.
           request("PING", [this](bool replied, const std::string& reply) {
               if (!replied || reply.rfind("PONG", 0) != 0) lost("ping failed");
@@ -89,7 +88,7 @@ int WpaClient::open_socket(std::string& local) {
 // Đóng socket và xoá file của nó
 void WpaClient::close_socket(int& fd, std::string& local) {
     if (fd >= 0) {
-        loop_.remove(fd); // gỡ khỏi epoll
+        EventLoop::instance().remove(fd); // gỡ khỏi epoll
         ::close(fd);
         fd = -1;
     }
@@ -118,8 +117,8 @@ void WpaClient::try_open() {
         return;
     }
     warned_ = false;
-    loop_.add(cmd_fd_, EPOLLIN, [this](std::uint32_t) { on_cmd_readable(); });
-    loop_.add(ev_fd_, EPOLLIN, [this](std::uint32_t) { on_event_readable(); });
+    EventLoop::instance().add(cmd_fd_, EPOLLIN, [this](std::uint32_t) { on_cmd_readable(); });
+    EventLoop::instance().add(ev_fd_, EPOLLIN, [this](std::uint32_t) { on_event_readable(); });
     
     // gửi ATTACH để nhận sự kiện,
     if (::send(ev_fd_, "ATTACH", 6, 0) < 0) {

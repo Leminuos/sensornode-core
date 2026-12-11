@@ -8,8 +8,6 @@
 
 namespace sensornode {
 
-class EventLoop;
-
 class Process {
 public:
     struct ExitStatus {
@@ -22,7 +20,7 @@ public:
     using OutputHandler = std::function<void(const std::string& line)>;
     using ExitHandler   = std::function<void(const ExitStatus&)>;
 
-    explicit Process(EventLoop& loop);
+    Process() = default;
     ~Process();
 
     Process(const Process&) = delete;
@@ -45,8 +43,6 @@ private:
     void flush_partial();
     void close_output();
     void reap(ExitStatus& status);
-
-    EventLoop&    loop_;
     pid_t         pid_    = -1;
     int           pidfd_  = -1; // một file descriptor đại diện cho một tiến trình.
     int           out_fd_ = -1;

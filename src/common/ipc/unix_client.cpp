@@ -24,10 +24,9 @@ constexpr std::size_t kMaxOut     = 64 * 1024;
 
 } // namespace
 
-UnixClient::UnixClient(EventLoop& loop, std::string path)
-    : loop_(loop),
-      path_(std::move(path)),
-      retry_timer_(loop, [this](std::uint64_t) { try_connect(); }) {}
+UnixClient::UnixClient(std::string path)
+    : path_(std::move(path)),
+      retry_timer_([this](std::uint64_t) { try_connect(); }) {}
 
 UnixClient::~UnixClient() {
     drop();
@@ -94,7 +93,7 @@ void UnixClient::try_connect() {
     in_.clear();
     out_.clear();       // xoá dữ liệu cũ của kết nối trước
     events_ = EPOLLIN;
-    loop_.add(fd_, events_, [this](std::uint32_t revents) { on_ready(revents); });
+    EventLoop::instance().add(fd_, events_, [this](std::uint32_t revents) { on_ready(revents); });
     SN_LOG_INFO("ipc", "connected path=%s", path_.c_str());
     if (on_connect_) on_connect_();
 }
@@ -130,7 +129,7 @@ void UnixClient::update_events() {
     // bật EPOLLOUT khi có dữ liệu chờ gửi trong buffer
     const std::uint32_t want = out_.empty() ? EPOLLIN : (EPOLLIN | EPOLLOUT);
     if (want == events_) return; // không đổi thì không gọi syscall
-    loop_.modify(fd_, want);
+    EventLoop::instance().modify(fd_, want);
     events_ = want;
 }
 
@@ -170,7 +169,7 @@ void UnixClient::on_readable() {
 
 void UnixClient::drop() {
     if (fd_ < 0) return;
-    loop_.remove(fd_);
+    EventLoop::instance().remove(fd_);
     ::close(fd_);
     fd_ = -1;
     out_.clear();

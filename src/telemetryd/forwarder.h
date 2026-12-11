@@ -9,7 +9,6 @@
 
 namespace sensornode {
 
-class EventLoop;
 class MqttClient;
 class Storage;
 
@@ -17,7 +16,7 @@ class Storage;
 // broker hay restart daemon đều gửi tiếp được từ chỗ dừng.
 class Forwarder {
 public:
-    Forwarder(EventLoop& loop, Storage& storage, MqttClient& mqtt, std::string topic);
+    Forwarder(Storage& storage, MqttClient& mqtt, std::string topic);
 
     Forwarder(const Forwarder&) = delete;
     Forwarder& operator=(const Forwarder&) = delete;

@@ -5,10 +5,6 @@
 #include <memory>
 #include <string>
 
-namespace sensornode {
-class EventLoop;
-}
-
 namespace sensornode::ota {
 
 class Installer {
@@ -27,9 +23,9 @@ protected:
 };
 
 // Giả lập tải + cài bằng timer, url chứa fail thì lỗi giữa lúc cài.
-std::unique_ptr<Installer> make_fake_installer(EventLoop& loop);
+std::unique_ptr<Installer> make_fake_installer();
 
 // Chạy `tool <url>` (09-swupdate-args)
-std::unique_ptr<Installer> make_swupdate_installer(EventLoop& loop, std::string tool, std::string progress_socket);
+std::unique_ptr<Installer> make_swupdate_installer(std::string tool, std::string progress_socket);
 
 } // namespace sensornode::ota

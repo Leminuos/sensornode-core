@@ -6,13 +6,11 @@
 
 namespace sensornode {
 
-class EventLoop;
-
 class Timer {
 public:
     using ExpireHandler = std::function<void(std::uint64_t expirations)>;
 
-    Timer(EventLoop& loop, ExpireHandler on_expire);
+    explicit Timer(ExpireHandler on_expire);
     ~Timer();
 
     Timer(const Timer&) = delete;
@@ -28,8 +26,6 @@ public:
 private:
     void arm(std::chrono::nanoseconds first, std::chrono::nanoseconds interval);
     void on_readable();
-
-    EventLoop& loop_;
     ExpireHandler on_expire_;
     int fd_ = -1;
 };

@@ -30,7 +30,7 @@ public:
     using MessageHandler = std::function<void(const nlohmann::json& msg)>;
     using DownHandler    = std::function<void()>;
 
-    DaemonLink(EventLoop& loop, std::string name, std::string path);
+    DaemonLink(std::string name, std::string path);
 
     DaemonLink(const DaemonLink&) = delete;
     DaemonLink& operator=(const DaemonLink&) = delete;

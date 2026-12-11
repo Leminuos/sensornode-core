@@ -18,6 +18,11 @@ constexpr int kMaxEvents = 16;
 }
 } // namespace
 
+EventLoop& EventLoop::instance() {
+    static EventLoop* const loop = new EventLoop();
+    return *loop;
+}
+
 EventLoop::EventLoop() : epfd_(epoll_create1(EPOLL_CLOEXEC)) {
 
     if (epfd_ < 0) {

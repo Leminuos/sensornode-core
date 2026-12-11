@@ -23,13 +23,13 @@ constexpr auto kSavePeriod = 30s;
 
 } // namespace
 
-Forwarder::Forwarder(EventLoop& loop, Storage& storage, MqttClient& mqtt, std::string topic)
+Forwarder::Forwarder(Storage& storage, MqttClient& mqtt, std::string topic)
     : storage_(storage),
       mqtt_(mqtt),
       topic_(std::move(topic)),
       acked_ts_(storage.forward_cursor()), // đọc con trỏ đã lưu trong bảng forward_state
       sent_ts_(acked_ts_),
-      save_timer_(loop, [this](std::uint64_t) { save(); }) {
+      save_timer_([this](std::uint64_t) { save(); }) {
     mqtt_.on_publish([this](int mid) { on_ack(mid); });
     save_timer_.start_periodic(kSavePeriod);
 }

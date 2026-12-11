@@ -14,10 +14,10 @@ constexpr auto kSweepPeriod = 250ms;
 
 } // namespace
 
-DaemonLink::DaemonLink(EventLoop& loop, std::string name, std::string path)
+DaemonLink::DaemonLink(std::string name, std::string path)
     : name_(std::move(name)),
-      client_(loop, std::move(path)),
-      sweep_timer_(loop, [this](std::uint64_t) { sweep(); }) {
+      client_(std::move(path)),
+      sweep_timer_([this](std::uint64_t) { sweep(); }) {
     client_.on_line([this](const std::string& line) { on_line(line); });
     client_.on_disconnect([this]() {
         const bool was_up = up_;

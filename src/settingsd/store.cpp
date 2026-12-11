@@ -86,9 +86,9 @@ json read_json(const std::filesystem::path& path) {
 
 } // namespace
 
-Store::Store(EventLoop& loop, std::string path)
+Store::Store(std::string path)
     : path_(std::move(path)),
-      save_timer_(loop, [this](std::uint64_t) { flush(); }) {
+      save_timer_([this](std::uint64_t) { flush(); }) {
     load();
 }
 

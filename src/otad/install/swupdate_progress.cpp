@@ -28,11 +28,10 @@ std::string field(const char* chars, std::size_t max_len) {
 
 } // namespace
 
-ProgressClient::ProgressClient(EventLoop& loop, std::string path, const EventHandler& handler)
-    : loop_(loop),
-      path_(std::move(path)),
+ProgressClient::ProgressClient(std::string path, const EventHandler& handler)
+    : path_(std::move(path)),
       handler_(handler),
-      retry_(loop, [this](std::uint64_t) { try_connect(); }) {}
+      retry_([this](std::uint64_t) { try_connect(); }) {}
 
 ProgressClient::~ProgressClient() {
     disconnect();
@@ -56,7 +55,7 @@ void ProgressClient::try_connect() {
 
     retry_.stop();
     fd_ = fd;
-    loop_.add(fd_, EPOLLIN, [this](std::uint32_t) { on_readable(); });
+    EventLoop::instance().add(fd_, EPOLLIN, [this](std::uint32_t) { on_readable(); });
     SN_LOG_INFO("swupdate", "progress connected path=%s", path_.c_str());
 }
 
@@ -72,7 +71,7 @@ void ProgressClient::on_readable() {
     if (n == 0) return;
 
     SN_LOG_DEBUG("swupdate", "progress disconnected ret=%d", n);
-    loop_.remove(fd);
+    EventLoop::instance().remove(fd);
     if (fd_ >= 0) {
         ::close(fd_);
         fd_ = -1;
@@ -109,7 +108,7 @@ void ProgressClient::dispatch(const progress_msg& msg) {
 
 void ProgressClient::disconnect() {
     if (fd_ < 0) return;
-    loop_.remove(fd_);
+    EventLoop::instance().remove(fd_);
     ::close(fd_);
     fd_ = -1;
 }
