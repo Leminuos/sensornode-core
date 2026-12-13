@@ -19,8 +19,7 @@ constexpr const char* kSwVersions  = "/etc/sw-versions";
 constexpr const char* kCmdline     = "/proc/cmdline";
 constexpr const char* kFwEnvConfig = "/etc/fw_env.config";
 
-constexpr const char* kSlotADev = "/dev/mmcblk0p1";
-constexpr const char* kSlotBDev = "/dev/mmcblk0p2";
+constexpr const char* kSlotParam = "sensornode.slot=";
 
 struct UbootCtxDeleter {
     void operator()(uboot_ctx* ctx) const { libuboot_exit(ctx); }
@@ -79,18 +78,18 @@ void SystemInfo::read_running_slot(SystemStatus& status) {
 
     std::string tok;
     while (ss >> tok) {
-        if (tok.rfind("root=", 0) != 0) continue;
-        const std::string dev = tok.substr(5);
-        if (dev == kSlotADev) {
-            status.running_slot = "A";
-        } else if (dev == kSlotBDev) {
-            status.running_slot = "B";
-        } else {
-            SN_LOG_WARN("sys", "read failed source=cmdline: root=%s is not an A/B slot", dev.c_str());
+        if (tok.rfind(kSlotParam, 0) != 0) continue;
+        const std::string slot = tok.substr(std::strlen(kSlotParam));
+        if (slot == "A" || slot == "B") {
+            status.running_slot = slot;
+        }
+        else {
+            SN_LOG_WARN("sys", "read failed source=cmdline: %s%s is not an A/B slot", kSlotParam, slot.c_str());
         }
         return;
     }
-    SN_LOG_WARN("sys", "read failed source=cmdline: no root= parameter");
+
+    SN_LOG_WARN("sys", "read failed source=cmdline: no %s parameter", kSlotParam);
 }
 
 void SystemInfo::read_boot_env(SystemStatus& status) {
