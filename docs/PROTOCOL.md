@@ -704,7 +704,7 @@ otad đổi dòng `ERROR` của SWUpdate thành mã lỗi theo từ khoá (mã H
 | Field | Nguồn | Ý nghĩa |
 |---|---|---|
 | `sw_version` | `/etc/sw-versions` | Version firmware đang chạy |
-| `running_slot` | `root=` trong `/proc/cmdline` | Slot đang chạy, `A` hoặc `B` |
+| `running_slot` | `sensornode.slot=` trong `/proc/cmdline`, do U-Boot ghi | Slot đang chạy, `A` hoặc `B` |
 | `boot_state` | Suy ra từ các field khác | Xem bảng bên dưới |
 | `active_slot` | U-Boot env | Slot sẽ boot lần tới |
 | `ustate` | U-Boot env | `1` khi có bản chưa commit |
