@@ -1,6 +1,7 @@
 #include "webd/wifi.h"
 
 #include "common/core/log.h"
+#include "common/ipc/socket_paths.h"
 
 #include <algorithm>
 #include <cctype>
@@ -125,8 +126,9 @@ bool command_ok(bool replied, const std::string& reply) {
 
 } // namespace
 
-Wifi::Wifi(std::string ctrl_path, std::string local_dir)
-    : wpa_(std::move(ctrl_path), std::move(local_dir)),
+// wpa_supplicant gửi phản hồi tới socket của webd, nên socket không được nằm trong PrivateTmp.
+Wifi::Wifi()
+    : wpa_("/run/wpa_supplicant/wlan0", run_dir()),
       wait_timer_([this](std::uint64_t) {
           auto handler = std::move(wait_handler_);
           stop_wait();

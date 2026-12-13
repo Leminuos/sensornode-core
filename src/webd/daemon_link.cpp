@@ -1,6 +1,8 @@
 #include "webd/daemon_link.h"
 
 #include "common/core/log.h"
+#include "common/protocol/rpc.h"
+#include "common/ipc/socket_paths.h"
 
 namespace sensornode::web {
 
@@ -14,9 +16,9 @@ constexpr auto kSweepPeriod = 250ms;
 
 } // namespace
 
-DaemonLink::DaemonLink(std::string name, std::string path)
+DaemonLink::DaemonLink(std::string name, const char* socket)
     : name_(std::move(name)),
-      client_(std::move(path)),
+      client_(socket_path(socket)),
       sweep_timer_([this](std::uint64_t) { sweep(); }) {
     client_.on_line([this](const std::string& line) { on_line(line); });
     client_.on_disconnect([this]() {
@@ -27,15 +29,14 @@ DaemonLink::DaemonLink(std::string name, std::string path)
     });
 }
 
-// Gửi một lệnh tới daemon và hẹn gọi handler khi có kết quả:  reply, timeout hoặc disconnect
-void DaemonLink::call(json cmd, ReplyHandler on_reply, std::chrono::milliseconds timeout) {
+// Gọi một method của daemon và hẹn gọi handler khi có kết quả: response, timeout hoặc disconnect
+void DaemonLink::call(const std::string& method, json params, ReplyHandler on_reply, std::chrono::milliseconds timeout) {
     if (!up_) { // Daemon chưa sẵn sàng
         on_reply({WebError::unavailable, nullptr, {}});
         return;
     }
     const std::int64_t id = next_id_++;
-    cmd["id"] = id;
-    if (!client_.send(cmd.dump())) {
+    if (!client_.send(rpc::to_line(rpc::make_request(id, method, params)))) {
         on_reply({WebError::unavailable, nullptr, {}});
         return;
     }
@@ -50,27 +51,31 @@ void DaemonLink::on_line(const std::string& line) {
         SN_LOG_WARN("ipc", "invalid message from %s: %s", name_.c_str(), log::quote(line).c_str());
         return;
     }
-    const std::string type = msg.value("type", "");
-    if (type == "reply") {
-        const auto id = msg.find("id");
-        if (id == msg.end() || !id->is_number_integer()) return;
+    const json type = msg.value("type", json());
+    if (type == "response") {
+        const auto request_id = msg.find("request_id");
+        if (request_id == msg.end() || !request_id->is_number_integer()) return;
 
-        const auto it = pending_.find(id->get<std::int64_t>());
+        const auto it = pending_.find(request_id->get<std::int64_t>());
         if (it == pending_.end()) return;
         ReplyHandler on_reply = std::move(it->second.on_reply);
         pending_.erase(it);
-        
+
         if (pending_.empty()) sweep_timer_.stop();
-        if (msg.value("ok", false)) {
-            on_reply({WebError::none, std::move(msg), {}});
+        const json error = msg.value("error", json());
+        if (error.is_string()) {
+            on_reply({WebError::rejected, nullptr, error.get<std::string>()});
         } else {
-            std::string code = msg.value("error", "error");
-            on_reply({WebError::rejected, std::move(msg), std::move(code)});
+            on_reply({WebError::none, msg.value("result", json::object()), {}});
         }
         return;
     }
-    if (type == "hello") up_ = true;
-    if (on_message_) on_message_(msg);
+    if (type != "event") return;
+
+    const json event = msg.value("event", json());
+    if (!event.is_string()) return;
+    if (event == "hello") up_ = true;
+    if (on_event_) on_event_(event.get<std::string>(), msg.value("data", json()));
 }
 
 void DaemonLink::sweep() {

@@ -74,17 +74,58 @@ json dim_to_core(const json& web_value) {
     return nullptr;
 }
 
-// Transalte chuỗi lỗi của daemon thành HTTP status thống nhất
+// Translate error.code của daemon thành HTTP status thống nhất
 bool busy_error(const std::string& code) {
-    return code == "busy" || code == "reboot pending" || code == "trial boot" || code == "already rebooting" ||
-           code == "no update installed";
+    return code == "busy" || code == "reboot_pending" || code == "trial_boot" || code == "already_rebooting" ||
+           code == "nothing_installed";
 }
 
 void reply_daemon_error(Reply& reply, const DaemonLink::Result& result) {
-    if (result.error != WebError::rejected)  reply.error(503, "daemon_unavailable");
-    else if (busy_error(result.code))        reply.error(409, "busy");
-    else if (result.code == "invalid value") reply.error(400, "invalid_value");
-    else                                reply.error(400, "bad_request");
+    if (result.error != WebError::rejected)   reply.error(503, "daemon_unavailable");
+    else if (busy_error(result.code))         reply.error(409, "busy");
+    else if (result.code == "invalid_params") reply.error(400, "invalid_value");
+    else                                      reply.error(400, "bad_request");
+}
+
+// Trạng thái MQTT theo định dạng web từ section mqtt của telemetryd.
+json web_mqtt(const json& section) {
+    if (!section.is_object()) return nullptr;
+    const json broker = section.value("broker", json());
+    return {{"state", section.value("state", json("disabled"))},
+            {"host", broker.is_object() ? broker.value("host", json()) : json()},
+            {"port", broker.is_object() ? broker.value("port", json()) : json()},
+            {"last_publish_ts", section.value("last_publish_ts", json())},
+            {"queued", section.value("queued", json())}};
+}
+
+/**
+ * Section ota của otad theo định dạng web: installed là done, hai state lỗi gộp thành failed
+ * kèm failed_in, error chỉ giữ message.
+ */
+void apply_ota_state(json& ota, const json& section) {
+    if (!section.is_object()) return;
+    const json state = section.value("state", json("idle"));
+    const json error = section.value("error", json());
+
+    json web_state = state;
+    json failed_in = nullptr;
+    if (state == "installed") {
+        web_state = "done";
+    } else if (state == "download_failed") {
+        web_state = "failed";
+        failed_in = "download";
+    } else if (state == "install_failed") {
+        web_state = "failed";
+        failed_in = "install";
+    }
+
+    ota["state"]     = web_state;
+    ota["percent"]   = section.value("percent", json());
+    ota["url"]       = section.value("url", json());
+    ota["version"]   = section.value("version", json());
+    ota["source"]    = section.value("source", json());
+    ota["error"]     = error.is_string() ? error : json();
+    ota["failed_in"] = failed_in;
 }
 
 /* Đọc version firmware từ phần đầu của file .swu được upload.
@@ -167,19 +208,21 @@ Api::Api(HttpServer& http, History& history, Daemons daemons, Options opts)
       opts_(std::move(opts)),
       poll_timer_([this](std::uint64_t) { poll_system(); }),
       ping_timer_([this](std::uint64_t) { emit("ping", {{"ts", wall_ms()}}); }) {
-    device_ = read_device(opts_.paths);
+    device_ = read_device();
     device_["build"]   = opts_.build;
     device_["node"]    = nullptr;
     device_["mac"]     = nullptr;
     device_["boot_ts"] = boot_time_ms();
-    sensors_ = {{"sht30", {{"ok", false}, {"last_ok_ts", nullptr}, {"error", nullptr}}},
-                {"bh1750", {{"ok", false}, {"last_ok_ts", nullptr}, {"error", nullptr}}}};
-    network_ = read_network(opts_.paths);
+    sensors_ = {
+        {"sht30", {{"ok", false}, {"last_ok_ts", nullptr}, {"error", nullptr}}},
+        {"bh1750", {{"ok", false}, {"last_ok_ts", nullptr}, {"error", nullptr}}}
+    };
+    network_ = read_network();
     time_    = read_time();
 
-    d_.telemetry.on_message([this](const json& msg) { on_telemetry(msg); });
-    d_.settings.on_message([this](const json& msg) { on_settings(msg); });
-    d_.ota.on_message([this](const json& msg) { on_ota(msg); });
+    d_.telemetry.on_event([this](const std::string& event, const json& data) { on_telemetry(event, data); });
+    d_.settings.on_event([this](const std::string& event, const json& data) { on_settings(event, data); });
+    d_.ota.on_event([this](const std::string& event, const json& data) { on_ota(event, data); });
     for (DaemonLink* link : {&d_.telemetry, &d_.settings, &d_.ota, &d_.power}) {
         link->on_down([this, link]() {
             SN_LOG_WARN("ipc", "%s went away", link->name().c_str());
@@ -265,111 +308,141 @@ void Api::emit_state() {
     emit("state", state());
 }
 
-void Api::on_telemetry(const json& msg) {
-    const std::string type = msg.value("type", "");
-    if (type == "hello") {
-        device_["node"] = msg.value("node", json());
-        device_["mac"]  = msg.value("mac", json());
-        interval_ms_    = msg.value("interval_ms", std::int64_t{0});
-        const json broker = msg.value("broker", json());
-        mqtt_ = {{"state", msg.value("mqtt", "disabled")},
-                 {"host", broker.is_object() ? broker.value("host", json()) : json()},
-                 {"port", broker.is_object() ? broker.value("port", json()) : json()},
-                 {"last_publish_ts", msg.value("last_publish_ts", json())},
-                 {"queued", msg.value("queued", json())}};
-        d_.telemetry.call({{"cmd", "get_latest"}}, [this](const DaemonLink::Result& result) {
-            if (result.ok() && result.reply.contains("sample")) {
-                latest_ = result.reply["sample"];
-                update_sensors(latest_);
+void Api::on_telemetry(const std::string& event, const json& data) {
+    if (event == "hello") {
+        d_.telemetry.call("get_state", json::object(), [this](const DaemonLink::Result& result) {
+            if (result.ok()) {
+                const json& r = result.result;
+                const json node = r.value("node", json());
+                if (node.is_object()) {
+                    device_["node"] = node.value("id", json());
+                    device_["mac"]  = node.value("mac", json());
+                }
+                const json sampling = r.value("sampling", json());
+                if (sampling.is_object()) interval_ms_ = sampling.value("interval_ms", std::int64_t{0});
+                mqtt_ = web_mqtt(r.value("mqtt", json()));
+                latest_ = r.value("sample", json());
+                if (latest_.is_object()) update_last_ok(latest_);
+                update_sensors(r.value("sensors", json()));
             }
             emit_state();
         });
-        emit_state();
-    } else if (type == "sample") {
-        json sample = msg;
-        sample.erase("type");
-        latest_ = sample;
-        if (update_sensors(latest_)) emit("telemetry", web_telemetry());
+    } else if (event == "sample") {
+        latest_ = data;
+        update_last_ok(latest_);
         emit("sample", latest_);
-    } else if (type == "interval") {
-        interval_ms_ = msg.value("interval_ms", interval_ms_);
+    } else if (event == "sensors") {
+        if (update_sensors(data)) emit("telemetry", web_telemetry());
+    } else if (event == "sampling") {
+        if (data.is_object()) interval_ms_ = data.value("interval_ms", interval_ms_);
         emit("telemetry", web_telemetry());
-    } else if (type == "mqtt") {
-        const json broker = msg.value("broker", json());
-        mqtt_ = {{"state", msg.value("state", "disabled")},
-                 {"host", broker.is_object() ? broker.value("host", json()) : json()},
-                 {"port", broker.is_object() ? broker.value("port", json()) : json()},
-                 {"last_publish_ts", msg.value("last_publish_ts", json())},
-                 {"queued", msg.value("queued", json())}};
+    } else if (event == "mqtt") {
+        mqtt_ = web_mqtt(data);
         emit("mqtt", mqtt_);
     }
 }
 
-// Trả về true khi trạng thái một cảm biến đổi.
-bool Api::update_sensors(const json& sample) {
-    static const std::pair<const char*, const char*> kSensors[] = {{"sht30", "temp_c"}, {"bh1750", "lux"}};
+// Section sensors của telemetryd theo định dạng web. Trả về true khi trạng thái một cảm biến đổi.
+bool Api::update_sensors(const json& section) {
+    if (!section.is_object()) return false;
     bool changed = false;
-    const std::int64_t ts = sample.value("ts", std::int64_t{0});
-    for (const auto& [id, column] : kSensors) {
+    for (const char* id : {"sht30", "bh1750"}) {
+        const json status = section.value(id, json());
+        if (!status.is_object()) continue;
+
+        const bool ok = status.value("state", json()) == "active";
+        const json error = status.value("error", json());
+
         json& sensor = sensors_[id];
-
-        // Mỗi cảm biến được đại diện bởi một cột trong sample
-        const bool ok = sample.contains(column) && !sample[column].is_null();
-        json error = nullptr;
-
-        // Cảm biến lỗi thì telemetryd ghi null vào cột đó và thêm mục vào errors.
-        if (sample.contains("errors")) {
-            for (const auto& entry : sample["errors"]) {
-                if (entry.value("sensor", "") == id) error = entry.value("error", json());
-            }
-        }
-
         if (sensor["ok"] != ok || sensor["error"] != error) changed = true;
         sensor["ok"]    = ok;
         sensor["error"] = error;
-        if (ok) {
-            sensor["last_ok_ts"] = ts;
-        } else if (sensor["last_ok_ts"].is_null()) {
-            const auto last = history_.last_ok(column);
-            if (last && *last > 0) sensor["last_ok_ts"] = *last;
-        }
     }
     return changed;
 }
 
-void Api::on_settings(const json& msg) {
-    const std::string type = msg.value("type", "");
-    if (type == "hello") {
-        settings_ = msg.value("settings", json());
-        emit_state();
-    } else if (type == "changed") {
-        settings_ = msg.value("settings", settings_);
-        json keys = json::array();
-        for (const auto& key : msg.value("keys", json::array())) {
-            if (!key.is_string()) continue;
-            if (const char* web = web_key(key.get<std::string>())) keys.push_back(web);
-        }
-        if (!keys.empty()) {
-            emit("settings", {{"settings", web_settings()}, {"changed", keys}, {"source", msg.value("source", json())}});
+// Mỗi cảm biến được đại diện bởi một cột trong sample; cột khác null thì cảm biến đọc được lúc đó.
+void Api::update_last_ok(const json& sample) {
+    static const std::pair<const char*, const char*> kSensors[] = {{"sht30", "temp_c"}, {"bh1750", "lux"}};
+    const std::int64_t ts = sample.value("ts", std::int64_t{0});
+    for (const auto& [id, column] : kSensors) {
+        json& sensor = sensors_[id];
+        if (sample.contains(column) && !sample[column].is_null()) {
+            sensor["last_ok_ts"] = ts;
+        } else if (sensor["last_ok_ts"].is_null()) {
+            const std::int64_t last = history_.last_ok(column);
+            if (last > 0) sensor["last_ok_ts"] = last;
         }
     }
 }
 
-void Api::on_ota(const json& msg) {
-    const std::string type = msg.value("type", "");
-    if (type == "hello") {
-        ota_ = msg.value("ota", json());
-        refresh_system();
-        emit_state();
-    } else if (type == "system") {
-        system_ = msg.value("system", system_);
-        emit("ota", ota_event());
-    } else if (msg.contains("ota")) {
-        ota_ = msg["ota"];
-        // active_slot và ustate đổi khi cài xong hoặc lúc reboot, nên hỏi lại status.
-        if (type == "state") refresh_system();
-        else emit("ota", ota_event());
+void Api::on_settings(const std::string& event, const json& data) {
+    if (event == "hello") {
+        d_.settings.call("get_state", {{"sections", {"settings"}}}, [this](const DaemonLink::Result& result) {
+            const json section = result.ok() ? result.result.value("settings", json()) : json();
+            if (section.is_object()) settings_ = section.value("values", json());
+            emit_state();
+        });
+    } else if (event == "settings" && data.is_object()) {
+        const json values = data.value("values", json());
+        if (!values.is_object()) return;
+
+        // Event không liệt kê key vừa đổi nên tự so với bản đang giữ.
+        json keys = json::array();
+        for (const auto& [key, value] : values.items()) {
+            const char* web = web_key(key);
+            if (web && (!settings_.is_object() || settings_.value(key, json()) != value)) keys.push_back(web);
+        }
+        settings_ = values;
+        if (!keys.empty()) {
+            emit("settings", {{"settings", web_settings()}, {"changed", keys}, {"source", data.value("source", json())}});
+        }
     }
+}
+
+// ota_ giữ trạng thái OTA theo định dạng gửi cho web.
+void Api::on_ota(const std::string& event, const json& data) {
+    if (event == "hello") {
+        load_ota_status();
+        return;
+    }
+    if (event == "system") {
+        if (data.is_object()) system_ = data;
+        emit("ota", ota_event());
+        return;
+    }
+
+    if (!ota_.is_object()) ota_ = json::object();
+
+    if (event == "ota") {
+        const json before = ota_.value("state", json());
+        apply_ota_state(ota_, data);
+        // active_slot và ustate đổi khi cài xong hoặc bắt đầu reboot, nên hỏi lại system.
+        if (ota_.value("state", json()) != before) refresh_system();
+        else emit("ota", ota_event());
+    } else if (event == "manifest") {
+        ota_["available"] = data;
+        emit("ota", ota_event());
+    } else if (event == "rollback") {
+        ota_["rolled_back"] = data.is_object() ? data.value("version", json()) : json();
+        emit("ota", ota_event());
+    }
+}
+
+// Lấy toàn bộ trạng thái otad khi vừa kết nối.
+void Api::load_ota_status() {
+    d_.ota.call("get_state", json::object(), [this](const DaemonLink::Result& result) {
+        if (result.ok()) {
+            const json& r = result.result;
+            ota_ = json::object();
+            apply_ota_state(ota_, r.value("ota", json()));
+            ota_["available"] = r.value("manifest", json());
+            const json rollback = r.value("rollback", json());
+            ota_["rolled_back"] = rollback.is_object() ? rollback.value("version", json()) : json();
+            system_ = r.value("system", system_);
+        }
+        emit_state();
+    });
 }
 
 void Api::publish_network(json net) {
@@ -379,19 +452,15 @@ void Api::publish_network(json net) {
 }
 
 void Api::refresh_system() {
-    d_.ota.call({{"cmd", "status"}}, [this](const DaemonLink::Result& result) {
-        if (result.ok()) {
-            system_ = result.reply.value("system", system_);
-            if (system_.is_object()) system_.erase("errors");
-            ota_ = result.reply.value("ota", ota_);
-        }
+    d_.ota.call("get_state", {{"sections", {"system"}}}, [this](const DaemonLink::Result& result) {
+        if (result.ok()) system_ = result.result.value("system", system_);
         emit("ota", ota_event());
     });
 }
 
 // Mỗi 5 s đọc trạng thái mạng và giờ. 
 void Api::poll_system() {
-    json net = read_network(opts_.paths);
+    json net = read_network();
     // Tên mạng, tín hiệu, bảo mật chỉ wpa_supplicant biết.
     if (net["wifi"].is_object() && d_.wifi.available()) {
         d_.wifi.status([this, net](const json& wifi_status) mutable {
@@ -423,7 +492,7 @@ void Api::routes() {
     http_.route("GET", "/api/export", [this](const Request& req, Reply reply) { export_rows(req, std::move(reply)); });
     http_.route("GET", "/api/logs", [this](const Request& req, Reply reply) { logs(req, std::move(reply)); });
     http_.route("GET", "/api/system", [this](const Request&, Reply reply) {
-        json resources = read_resources(opts_.paths);
+        json resources = read_resources();
         resources["uptime_s"] = (wall_ms() - boot_time_ms()) / 1000;
         resources["kernel"]   = device_["kernel"];
         reply.json(200, resources);
@@ -436,35 +505,37 @@ void Api::routes() {
         reset_settings(std::move(reply));
     });
 
+    // otad luôn giữ manifest mới nhất khi đang nối broker, nên chỉ cần đọc manifest kèm trạng thái MQTT.
     http_.route("POST", "/api/ota/check", [this](const Request&, Reply reply) {
-        d_.ota.call({{"cmd", "check"}}, [this, reply](const DaemonLink::Result& result) mutable {
+        const json params = {{"sections", {"manifest", "mqtt"}}};
+        d_.ota.call("get_state", params, [this, reply](const DaemonLink::Result& result) mutable {
             const char* outcome = "failed";
-            if (result.ok()) outcome = result.reply.value("available", json()).is_null() ? "latest" : "available";
+            const json mqtt = result.ok() ? result.result.value("mqtt", json()) : json();
+            if (mqtt.is_object() && mqtt.value("state", json()) == "connected") {
+                outcome = result.result.value("manifest", json()).is_null() ? "latest" : "available";
+            }
             reply.json(200, {{"result", outcome}, {"at", wall_ms()}});
-        }, 10s);
+        });
     });
     http_.route("POST", "/api/ota/install", [this](const Request& req, Reply reply) {
         const json body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
         if (!body.is_object()) return reply.error(400, "bad_request");
-        json cmd = {{"cmd", "install"}};
+        json params = json::object();
         if (body.contains("url")) {
             if (!body["url"].is_string()) return reply.error(400, "bad_request");
-            cmd["url"] = body["url"];
+            params["url"] = body["url"];
         }
-        ota_command(std::move(cmd), std::move(reply));
+        ota_command("install", std::move(params), std::move(reply));
     });
     http_.route("POST", "/api/ota/reboot", [this](const Request&, Reply reply) {
-        ota_command({{"cmd", "reboot"}}, std::move(reply));
+        ota_command("reboot", json::object(), std::move(reply));
     });
     http_.route("POST", "/api/ota/rollback/dismiss", [this](const Request&, Reply reply) {
-        ota_command({{"cmd", "dismiss_rollback"}}, std::move(reply));
+        ota_command("dismiss_rollback", json::object(), std::move(reply));
     });
     http_.route("POST", "/api/system/restart", [this](const Request&, Reply reply) { restart(std::move(reply)); });
 
     http_.route("PUT", "/api/mqtt", [this](const Request& req, Reply reply) { put_mqtt(req, std::move(reply)); });
-    http_.route("POST", "/api/mqtt/test", [this](const Request& req, Reply reply) {
-        test_mqtt(req, std::move(reply));
-    });
     http_.upload("/api/ota/upload", [this](const Request& req, Reply& reply) { return open_upload(req, reply); });
 
     http_.route("POST", "/api/wifi/scan", [this](const Request&, Reply reply) {
@@ -531,7 +602,7 @@ void Api::put_settings(const Request& req, Reply reply) {
             return;
         }
         const auto& [key, value] = running->sets[running->next];
-        d_.settings.call({{"cmd", "set"}, {"key", key}, {"value", value}, {"source", "web"}},
+        d_.settings.call("set", {{"key", key}, {"value", value}, {"source", "web"}},
                          [this, running, key = key, value = value](const DaemonLink::Result& result) {
             if (!result.ok()) {
                 reply_daemon_error(running->reply, result);
@@ -546,7 +617,7 @@ void Api::put_settings(const Request& req, Reply reply) {
 
     if (interval_s == 0) return job->step();
 
-    d_.telemetry.call({{"cmd", "set_interval"}, {"interval_ms", interval_s * 1000}},
+    d_.telemetry.call("set_interval", {{"interval_ms", interval_s * 1000}},
                       [this, job, interval_s](const DaemonLink::Result& result) {
         if (!result.ok()) {
             SN_LOG_WARN("api", "set_interval failed: %s", result.describe());
@@ -562,16 +633,16 @@ void Api::put_settings(const Request& req, Reply reply) {
 
 // Đưa settings về mặc định, rồi báo telemetryd áp dụng chu kỳ đo mặc định ngay.
 void Api::reset_settings(Reply reply) {
-    d_.settings.call({{"cmd", "reset"}, {"source", "web"}}, [this, reply](const DaemonLink::Result& result) mutable {
+    d_.settings.call("reset", {{"source", "web"}}, [this, reply](const DaemonLink::Result& result) mutable {
         if (!result.ok()) {
             if (result.error != WebError::rejected) return reply.error(503, "daemon_unavailable");
             return reply.error(500, "save_failed");
         }
-        settings_ = result.reply.value("settings", settings_);
+        settings_ = result.result.value("values", settings_);
         // settingsd chỉ lưu sampling_period_s, telemetryd cần được báo để đổi chu kỳ ngay.
         const json period = settings_.value("sampling_period_s", json());
         if (period.is_number_integer()) {
-            d_.telemetry.call({{"cmd", "set_interval"}, {"interval_ms", period.get<std::int64_t>() * 1000}},
+            d_.telemetry.call("set_interval", {{"interval_ms", period.get<std::int64_t>() * 1000}},
                               [](const DaemonLink::Result& interval_result) {
                 if (!interval_result.ok()) {
                     SN_LOG_WARN("api", "set_interval after reset failed: %s", interval_result.describe());
@@ -582,9 +653,10 @@ void Api::reset_settings(Reply reply) {
     });
 }
 
-void Api::ota_command(json cmd, Reply reply, std::chrono::milliseconds timeout) {
-    d_.ota.call(std::move(cmd), [reply](const DaemonLink::Result& result) mutable {
+void Api::ota_command(const std::string& method, json params, Reply reply, std::chrono::milliseconds timeout) {
+    d_.ota.call(method, std::move(params), [reply](const DaemonLink::Result& result) mutable {
         if (result.ok()) reply.json(200, json::object());
+        else if (result.code == "invalid_params") reply.error(400, "bad_request");
         else reply_daemon_error(reply, result);
     }, timeout);
 }
@@ -593,9 +665,9 @@ void Api::restart(Reply reply) {
     const std::string ota_state = ota_.is_object() ? ota_.value("state", "") : std::string();
     if (ota_state == "downloading" || ota_state == "installing") return reply.error(409, "busy");
     SN_LOG_NOTICE("api", "restart requested from web");
-    d_.power.call({{"cmd", "reboot"}}, [reply](const DaemonLink::Result& result) mutable {
+    d_.power.call("reboot", json::object(), [reply](const DaemonLink::Result& result) mutable {
         if (result.ok()) reply.json(200, json::object());
-        else if (result.code == "reboot failed") reply.error(500, "reboot_failed");
+        else if (result.code == "reboot_failed") reply.error(500, "reboot_failed");
         else reply_daemon_error(reply, result);
     }, 30s);
 }
@@ -638,29 +710,16 @@ void Api::put_mqtt(const Request& req, Reply reply) {
     int port = 0;
     if (!parse_broker(req.body, host, port)) return reply.error(400, "invalid_value");
 
-    // settingsd phát changed, telemetryd và otad tự chuyển sang broker mới.
-    d_.settings.call({{"cmd", "set"}, {"key", "mqtt_host"}, {"value", host}, {"source", "web"}},
+    // settingsd phát event settings, telemetryd và otad tự chuyển sang broker mới.
+    d_.settings.call("set", {{"key", "mqtt_host"}, {"value", host}, {"source", "web"}},
                      [this, reply, port](const DaemonLink::Result& host_result) mutable {
         if (!host_result.ok()) return reply_daemon_error(reply, host_result);
-        d_.settings.call({{"cmd", "set"}, {"key", "mqtt_port"}, {"value", port}, {"source", "web"}},
+        d_.settings.call("set", {{"key", "mqtt_port"}, {"value", port}, {"source", "web"}},
                          [reply](const DaemonLink::Result& port_result) mutable {
             if (!port_result.ok()) return reply_daemon_error(reply, port_result);
             reply.json(200, json::object());
         });
     });
-}
-
-void Api::test_mqtt(const Request& req, Reply reply) {
-    std::string host;
-    int port = 0;
-    if (!parse_broker(req.body, host, port)) return reply.error(400, "invalid_value");
-    d_.telemetry.call({{"cmd", "mqtt_test"}, {"host", host}, {"port", port}},
-                      [reply](const DaemonLink::Result& result) mutable {
-        if (result.ok()) return reply.json(200, json::object());
-        if (result.error == WebError::unavailable) return reply.error(503, "daemon_unavailable");
-        if (result.code == "busy") return reply.error(409, "busy");
-        reply.error(504, "timeout");
-    }, 10s);
 }
 
 std::unique_ptr<UploadSink> Api::open_upload(const Request& req, Reply& reply) {
@@ -746,12 +805,12 @@ std::unique_ptr<UploadSink> Api::open_upload(const Request& req, Reply& reply) {
         }
         SN_LOG_NOTICE("api", "upload finished size=%lld version=%s", static_cast<long long>(file->size),
                       version.c_str());
-        json cmd = {{"cmd", "install"}, {"file", file->path}};
-        if (valid_version(version)) cmd["version"] = version;
-        d_.ota.call(std::move(cmd), [file, upload_reply](const DaemonLink::Result& result) mutable {
+        json params = {{"file", file->path}};
+        if (valid_version(version)) params["version"] = version;
+        d_.ota.call("install", std::move(params), [file, upload_reply](const DaemonLink::Result& result) mutable {
             if (result.ok()) return upload_reply.json(200, json::object());
             file->discard();
-            if (result.code == "invalid file") upload_reply.error(400, "invalid_file");
+            if (result.code == "invalid_params") upload_reply.error(400, "invalid_file");
             else reply_daemon_error(upload_reply, result);
         });
     };
@@ -765,9 +824,9 @@ void Api::history(const Request& req, Reply reply) {
     const std::int64_t now = wall_ms();
     auto& cached = history_cache_[range];
     if (cached.second.is_null() || now - cached.first > kHistoryTtlMs) {
-        auto rows = history_.range(range, now);
-        if (!rows) return reply.error(503, "daemon_unavailable");
-        cached = {now, std::move(*rows)};
+        json rows = history_.range(range, now);
+        if (rows.is_null()) return reply.error(503, "daemon_unavailable");
+        cached = {now, std::move(rows)};
     }
     reply.json(200, cached.second);
 }
@@ -775,9 +834,9 @@ void Api::history(const Request& req, Reply reply) {
 void Api::export_rows(const Request& req, Reply reply) {
     const std::string range = req.arg("range", "24h");
     if (!History::valid_export(range)) return reply.error(400, "invalid_value");
-    auto body = history_.export_rows(range, wall_ms());
-    if (!body) return reply.error(503, "daemon_unavailable");
-    reply.send(200, std::move(*body), "application/json");
+    std::string body = history_.export_rows(range, wall_ms());
+    if (body.empty()) return reply.error(503, "daemon_unavailable");
+    reply.send(200, std::move(body), "application/json");
 }
 
 void Api::logs(const Request& req, Reply reply) {
@@ -801,7 +860,7 @@ void Api::logs(const Request& req, Reply reply) {
     });
     journal_->on_exit([this](const Process::ExitStatus& status) { finish_logs(status.success()); });
     try {
-        journal_->start({opts_.journalctl, "-o", "json", "-r", "-n", "500", "-p", "warning", "--no-pager",
+        journal_->start({"journalctl", "-o", "json", "-r", "-n", "500", "-p", "warning", "--no-pager",
                          "-u", "sensornode-telemetryd.service", "-u", "sensornode-otad.service"});
     } catch (const std::exception& e) {
         SN_LOG_ERR("api", "journalctl failed to start: %s", e.what());

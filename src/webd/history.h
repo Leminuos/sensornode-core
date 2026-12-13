@@ -4,7 +4,6 @@
 
 #include <cstdint>
 #include <memory>
-#include <optional>
 #include <string>
 
 struct sqlite3;
@@ -22,11 +21,14 @@ public:
     static bool valid_range(const std::string& range);
     static bool valid_export(const std::string& range);
 
-    std::optional<nlohmann::json> range(const std::string& range, std::int64_t now_ms);
+    // null khi truy vấn lỗi.
+    nlohmann::json range(const std::string& range, std::int64_t now_ms);
 
-    std::optional<std::string> export_rows(const std::string& range, std::int64_t now_ms);
+    // Chuỗi rỗng khi truy vấn lỗi.
+    std::string export_rows(const std::string& range, std::int64_t now_ms);
 
-    std::optional<std::int64_t> last_ok(const char* column);
+    // 0 khi chưa có mẫu hợp lệ hoặc truy vấn lỗi.
+    std::int64_t last_ok(const char* column);
 
 private:
     bool open();

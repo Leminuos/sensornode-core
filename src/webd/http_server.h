@@ -56,7 +56,6 @@ public:
     struct Options {
         std::string bind            = "0.0.0.0";    // Địa chỉ IPv4 
         int         port            = 80;
-        std::string static_dir;                     // Thư mục chứa file của sensornode-web
         std::size_t max_body        = 64 * 1024;    // Body tối đa của request thường
         std::size_t max_sse_pending = 256 * 1024;   // Dữ liệu SSE chờ gửi tối đa cho mỗi trình duyệt
         unsigned    max_connections = 32;           // Số connection đồng thời tối đa

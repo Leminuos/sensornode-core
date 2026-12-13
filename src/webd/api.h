@@ -30,9 +30,7 @@ struct Daemons {
 class Api {
 public:
     struct Options {
-        SysPaths    paths;  // Đường dẫn sysfs/procfs để đọc thông tin hệ thống (interface mạng, nhiệt độ CPU…)
         std::string build;  // dev hoặc product
-        std::string journalctl = "journalctl"; // Đường dẫn chương trình journalctl
         std::string upload_dir = "/var/lib/sensornode-ota/upload";  // Nơi lưu file .swu upload
     };
 
@@ -57,21 +55,23 @@ private:
     Json web_telemetry() const;
     Json ota_event() const;
 
-    void on_telemetry(const Json& msg);
-    void on_settings(const Json& msg);
-    void on_ota(const Json& msg);
+    void on_telemetry(const std::string& event, const Json& data);
+    void on_settings(const std::string& event, const Json& data);
+    void on_ota(const std::string& event, const Json& data);
+    void load_ota_status();
     void refresh_system();
-    bool update_sensors(const Json& sample);
+    bool update_sensors(const Json& section);
+    void update_last_ok(const Json& sample);
     void poll_system();
     void publish_network(Json net);
     void wifi_reply(Reply reply, const Json& result, WebError error);
 
     void put_settings(const Request& req, Reply reply);
     void reset_settings(Reply reply);
-    void ota_command(Json cmd, Reply reply, std::chrono::milliseconds timeout = std::chrono::seconds(5));
+    void ota_command(const std::string& method, Json params, Reply reply,
+                     std::chrono::milliseconds timeout = std::chrono::seconds(5));
     void restart(Reply reply);
     void put_mqtt(const Request& req, Reply reply);
-    void test_mqtt(const Request& req, Reply reply);
     std::unique_ptr<UploadSink> open_upload(const Request& req, Reply& reply);
     void history(const Request& req, Reply reply);
     void export_rows(const Request& req, Reply reply);

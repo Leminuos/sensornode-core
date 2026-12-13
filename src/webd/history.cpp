@@ -111,9 +111,9 @@ void History::close() {
     db_ = nullptr;
 }
 
-std::optional<json> History::range(const std::string& name, std::int64_t now_ms) {
+json History::range(const std::string& name, std::int64_t now_ms) {
     const RangeSpec* r = find_range(name);
-    if (!r) return std::nullopt;
+    if (!r) return nullptr;
 
     const std::int64_t n    = r->span_ms / r->bucket_ms;
     const std::int64_t to   = (now_ms / r->bucket_ms + 1) * r->bucket_ms;
@@ -146,7 +146,7 @@ std::optional<json> History::range(const std::string& name, std::int64_t now_ms)
     )sql");
     if (!buckets || !stats) {
         close();
-        return std::nullopt;
+        return nullptr;
     }
 
     sqlite3_bind_int64(buckets.get(), 1, from);
@@ -163,7 +163,7 @@ std::optional<json> History::range(const std::string& name, std::int64_t now_ms)
     }
     if (rc != SQLITE_DONE) {
         SN_LOG_ERR("db", "history query failed: %s", sqlite3_errmsg(db_));
-        return std::nullopt;
+        return nullptr;
     }
 
     sqlite3_bind_int64(stats.get(), 1, from);
@@ -183,9 +183,9 @@ std::optional<json> History::range(const std::string& name, std::int64_t now_ms)
     return result(count);
 }
 
-std::optional<std::string> History::export_rows(const std::string& range, std::int64_t now_ms) {
+std::string History::export_rows(const std::string& range, std::int64_t now_ms) {
     const std::int64_t span = export_span(range);
-    if (span < 0 || !open()) return std::nullopt;
+    if (span < 0 || !open()) return {};
     const std::int64_t from = span == 0 ? 0 : now_ms - span;
 
     Stmt first(db_, "SELECT COALESCE(MIN(ts), ?1) FROM samples");
@@ -196,7 +196,7 @@ std::optional<std::string> History::export_rows(const std::string& range, std::i
     Stmt raw(db_, "SELECT ts, temp_c, humi_rh, lux FROM samples WHERE ts >= ?1 ORDER BY ts");
     if (!first || !hourly || !raw) {
         close();
-        return std::nullopt;
+        return {};
     }
 
     // samples_hourly chỉ dùng cho phần cũ hơn mẫu thô đầu tiên, tránh trùng giờ.
@@ -226,17 +226,17 @@ std::optional<std::string> History::export_rows(const std::string& range, std::i
     sqlite3_bind_int64(raw.get(), 1, from);
     if (!dump(hourly.get()) || !dump(raw.get())) {
         SN_LOG_ERR("db", "export query failed: %s", sqlite3_errmsg(db_));
-        return std::nullopt;
+        return {};
     }
     out += "]}";
     return out;
 }
 
-std::optional<std::int64_t> History::last_ok(const char* column) {
-    if (!open()) return std::nullopt;
+std::int64_t History::last_ok(const char* column) {
+    if (!open()) return 0;
     const std::string sql = std::string("SELECT COALESCE(MAX(ts), 0) FROM samples WHERE ") + column + " IS NOT NULL";
     Stmt st(db_, sql.c_str());
-    if (!st || sqlite3_step(st.get()) != SQLITE_ROW) return std::nullopt;
+    if (!st || sqlite3_step(st.get()) != SQLITE_ROW) return 0;
     return sqlite3_column_int64(st.get(), 0);
 }
 

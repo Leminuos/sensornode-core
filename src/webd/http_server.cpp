@@ -28,6 +28,9 @@ namespace sensornode::web {
 
 namespace {
 
+// File của sensornode-web.
+const std::string kStaticDir = "/usr/share/sensornode-web";
+
 const char* content_type_of(const std::string& path) {
     static const std::pair<const char*, const char*> kTypes[] = {
         {".html", "text/html; charset=utf-8"},
@@ -399,13 +402,13 @@ bool HttpServer::open_sse(MHD_Connection* conn) {
     return ok;
 }
 
-// Trả file của giao diện web (HTML/JS/CSS) từ static_dir và chặn truy cập ra ngoài thư mục đó.
+// Trả file của giao diện web (HTML/JS/CSS) từ kStaticDir và chặn truy cập ra ngoài thư mục đó.
 bool HttpServer::serve_static(MHD_Connection* conn, const Request& req) {
     std::string path = req.path == "/" ? "/index.html" : req.path;
-    if (opts_.static_dir.empty() || path.find("..") != std::string::npos || path.find('\0') != std::string::npos) {
+    if (path.find("..") != std::string::npos || path.find('\0') != std::string::npos) {
         return queue(conn, 404, "not found\n", "text/plain; charset=utf-8");
     }
-    const std::string full = opts_.static_dir + path;
+    const std::string full = kStaticDir + path;
     const int fd = ::open(full.c_str(), O_RDONLY | O_CLOEXEC);
     struct stat sb{};
     if (fd < 0 || ::fstat(fd, &sb) != 0 || !S_ISREG(sb.st_mode)) {
