@@ -23,6 +23,13 @@ add_library(common_ipc STATIC
 )
 target_link_libraries(common_ipc PUBLIC common_core)
 
+find_package(nlohmann_json 3.10 REQUIRED)
+
+add_library(common_protocol STATIC
+    protocol/rpc.cpp
+)
+target_link_libraries(common_protocol PUBLIC common_ipc nlohmann_json::nlohmann_json)
+
 add_library(common_mqtt STATIC
     mqtt/mqtt_client.cpp
 )

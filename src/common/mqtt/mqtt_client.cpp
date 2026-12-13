@@ -47,7 +47,10 @@ MqttClient::MqttClient(Options opts)
     if (!mosq_) throw std::runtime_error("mosquitto_new failed");
 
     /* Bốn dòng sau đăng ký callback cho bốn sự kiện:
-     * kết nối thành công, mất kết nối, có tin nhắn đến, tin đã gửi xong.
+     * + Kết nối thành công
+     * + Mất kết nối
+     * + Có tin nhắn đến
+     * + Tin đã gửi xong
      */
     mosquitto_connect_callback_set(mosq_, &MqttClient::handle_connect);
     mosquitto_disconnect_callback_set(mosq_, &MqttClient::handle_disconnect);

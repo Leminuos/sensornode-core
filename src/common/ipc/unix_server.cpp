@@ -88,7 +88,7 @@ void bind_with_mode(int fd, const sockaddr_un& addr, mode_t mode) {
 
 // Báo lỗi cho client trước khi đóng để phía client biết lý do thay vì chỉ thấy kết nối bị disconnected.
 void reject_client(int fd, const PeerCred& cred, const char* reason) {
-    const std::string msg = std::string("{\"type\":\"error\",\"msg\":\"") + reason + "\"}\n";
+    const std::string msg = "{\"type\":\"response\",\"request_id\":null,\"error\":\"busy\"}\n";
     (void)::send(fd, msg.data(), msg.size(), MSG_NOSIGNAL | MSG_DONTWAIT);
     ::close(fd);
     SN_LOG_WARN("ipc", "client rejected: %s pid=%d uid=%d gid=%d", reason,
@@ -97,8 +97,12 @@ void reject_client(int fd, const PeerCred& cred, const char* reason) {
 
 } // namespace
 
-UnixServer::UnixServer(Options opts)
-    : opts_(std::move(opts)) {
+UnixServer::UnixServer(std::string path, mode_t mode, std::size_t max_clients, std::size_t max_line, std::size_t max_pending_out)
+    : path_(std::move(path))
+    , mode_(mode)
+    , max_clients_(max_clients)
+    , max_line_(max_line)
+    , max_pending_out_(max_pending_out) {
     open_listener();
 }
 
@@ -116,20 +120,20 @@ UnixServer::~UnixServer() {
     /* Chỉ unlink file socket nếu inode trùng với lúc tạo. Nếu trong lúc chạy có ai xoá file
      * rồi một instance khác tạo socket mới ở cùng path thì ta không xoá nhầm socket của họ.
      */
-    if (inode_of(opts_.path) == sock_ino_) unlink(opts_.path.c_str());
+    if (inode_of(path_) == sock_ino_) unlink(path_.c_str());
 }
 
 // Tạo socket listen và đăng ký với event loop.
 void UnixServer::open_listener() {
-    const sockaddr_un addr = make_addr(opts_.path);
-    remove_stale_socket(opts_.path);
+    const sockaddr_un addr = make_addr(path_);
+    remove_stale_socket(path_);
 
     listen_fd_ = socket(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0);
     if (listen_fd_ < 0) throw_errno("socket");
 
     try {
-        bind_with_mode(listen_fd_, addr, opts_.mode);
-        sock_ino_ = inode_of(opts_.path);
+        bind_with_mode(listen_fd_, addr, mode_);
+        sock_ino_ = inode_of(path_);
 
         if (listen(listen_fd_, kBacklog) < 0) throw_errno("listen");
 
@@ -139,7 +143,7 @@ void UnixServer::open_listener() {
         EventLoop::instance().add(listen_fd_, EPOLLIN, [this](std::uint32_t) { accept_clients(); });
     } catch (...) {
         ::close(listen_fd_);
-        if (sock_ino_ != 0) unlink(opts_.path.c_str());
+        if (sock_ino_ != 0) unlink(path_.c_str());
         throw;
     }
 }
@@ -176,7 +180,7 @@ void UnixServer::add_client(int fd) {
     }
     const PeerCred cred{cr.pid, cr.uid, cr.gid};
 
-    if (clients_.size() >= opts_.max_clients) {
+    if (clients_.size() >= max_clients_) {
         reject_client(fd, cred, "too many clients");
         return;
     }
@@ -247,7 +251,7 @@ bool UnixServer::dispatch_lines(ClientId id) {
 
         // Nếu không có \n -> phần dữ liệu này là một dòng dở dang
         if (nl == std::string::npos) {
-            if (c->in.size() <= opts_.max_line) return true;
+            if (c->in.size() <= max_line_) return true;
 
             /* Nếu dữ liệu dài hơn max_line thì đóng client. Nếu không kiểm tra, một client
              * gửi mãi mà không có \n sẽ làm buffer phình vô hạn và ăn hết RAM.
@@ -260,7 +264,7 @@ bool UnixServer::dispatch_lines(ClientId id) {
         c->in.erase(0, nl + 1);                 // xóa dòng đó và \n khỏi buffer
         if (!line.empty() && line.back() == '\r') line.pop_back();  // Bỏ \r ở cuối (nếu có)
 
-        if (line.size() > opts_.max_line) {
+        if (line.size() > max_line_) {
             close(id, "line too long");
             return false;
         }
@@ -317,7 +321,7 @@ bool UnixServer::send(ClientId id, std::string_view line) {
     if (!c) return false;
 
     // Nếu dữ liệu chờ gửi vượt 64 KiB thì đóng client 
-    if (c->out.size() + line.size() + 1 > opts_.max_pending_out) {
+    if (c->out.size() + line.size() + 1 > max_pending_out_) {
         close(id, "output buffer full (slow client)");
         return false;
     }

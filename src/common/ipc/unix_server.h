@@ -22,19 +22,15 @@ class UnixServer {
 public:
     using ClientId = std::uint64_t;
 
-    struct Options {
-        std::string path;                       // đường dẫn file socket
-        mode_t      mode            = 0660;     // quyền file socket: rw cho owner và group
-        std::size_t max_clients     = 16;       // số client cùng lúc tối đa
-        std::size_t max_line        = 4096;     // độ dài tối đa một dòng nhận được
-        std::size_t max_pending_out = 64 * 1024;// dữ liệu tối đa chờ gửi của mỗi client
-    };
-
     using ConnectHandler    = std::function<bool(ClientId, const PeerCred&)>;
     using LineHandler       = std::function<void(ClientId, const std::string& line)>;
     using DisconnectHandler = std::function<void(ClientId, const char* reason)>;
 
-    explicit UnixServer(Options opts);
+    explicit UnixServer(std::string path,                         // đường dẫn file socket
+                        mode_t      mode            = 0660,       // quyền file socket: rw cho owner và group
+                        std::size_t max_clients     = 16,         // số client cùng lúc tối đa
+                        std::size_t max_line        = 4096,       // độ dài tối đa một dòng nhận được
+                        std::size_t max_pending_out = 64 * 1024); // dữ liệu tối đa chờ gửi của mỗi client
     ~UnixServer();
 
     UnixServer(const UnixServer&) = delete;
@@ -70,7 +66,12 @@ private:
     bool write_pending(ClientId id);
     bool finish_io(ClientId id);
     Client* find(ClientId id);
-    Options    opts_;
+    std::string path_;
+    mode_t      mode_;
+    std::size_t max_clients_;
+    std::size_t max_line_;
+    std::size_t max_pending_out_;
+
     int        listen_fd_ = -1;
     ino_t      sock_ino_  = 0;
     ClientId   next_id_   = 1;
