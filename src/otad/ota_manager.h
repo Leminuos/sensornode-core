@@ -1,82 +1,101 @@
 #pragma once
 
+#include "common/core/process.h"
 #include "otad/install/installer.h"
 #include "otad/ota_types.h"
-#include "otad/rebooter.h"
 #include "otad/rollback.h"
 #include "otad/system_info.h"
 
+#include <cstdint>
 #include <functional>
 #include <memory>
-#include <optional>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace sensornode::ota {
 
 class OtaManager {
 public:
-    using ChangeHandler = std::function<void(OtaChange, const Snapshot&)>;
+    using ChangeHandler = std::function<void()>;
 
-    OtaManager(std::unique_ptr<Installer> installer, std::unique_ptr<Rebooter> rebooter,
-               const SystemInfo& sys, const SystemStatus& status, std::string pending_path = {});
+    explicit OtaManager(bool fake_installer, std::string pending_path = {});
 
     OtaManager(const OtaManager&) = delete;
     OtaManager& operator=(const OtaManager&) = delete;
 
-    // url rỗng thì cài bản available. OtaError::none nghĩa là đã nhận lệnh, kết quả báo qua on_change.
+    // url rỗng thì cài theo manifest đang giữ.
     OtaError install(const std::string& url) { return dispatch({EventType::install, 0, url}); }
 
-    // Cài file client đã tải lên upload_dir. otad xoá file khi cài xong hoặc lỗi.
     OtaError install_file(const std::string& path, const std::string& version);
     void  set_upload_dir(std::string dir) { upload_dir_ = std::move(dir); }
 
-    // Chỉ nhận ở done.
     OtaError reboot() { return dispatch({EventType::reboot}); }
 
     void dismiss_rollback();
 
-    // Manifest mới nhận, nullopt khi manifest bị xoá; chỉ giữ nếu mới hơn bản đang chạy.
-    void offer(std::optional<Manifest> manifest);
+    void check_new_manifest(std::string_view payload);
+    bool has_new_manifest() const noexcept { return has_new_manifest_; }
+    void set_manifest();
+    void clear_manifest();
 
     void set_force_update(bool force) noexcept { force_update_ = force; }
 
-    const Snapshot& snapshot() const noexcept { return snap_; }
+    OtaState get_state() const noexcept { return state_; }
+    int get_percent() const noexcept { return percent_; }
 
-    void on_change(ChangeHandler handler) { on_change_ = std::move(handler); }
+    const std::string& get_install_source() const noexcept { return install_source_; }
+    const std::string& get_install_version() const noexcept { return install_version_; }
+    const std::string& get_install_url() const noexcept { return install_url_; }
+
+    const std::string& get_error() const noexcept { return error_; }
+
+    const std::string& get_rolled_back() const noexcept { return rolled_back_; }
+
+    const Manifest& get_manifest() const noexcept { return manifest_; }
+
+    const SystemStatus& get_boot() const noexcept { return boot_; }
+
+    // Gọi mỗi khi một field của section tương ứng đổi.
+    void on_ota_changed(ChangeHandler handler)      { on_ota_changed_ = std::move(handler); }
+    void on_manifest_changed(ChangeHandler handler) { on_manifest_changed_ = std::move(handler); }
+    void on_rollback_changed(ChangeHandler handler) { on_rollback_changed_ = std::move(handler); }
 
 private:
     OtaError dispatch(const Event& event);
+    void fail_install(const Event& event);
 
-    // Mỗi state một handler, xem bảng ở đầu ota_manager.cpp.
-    OtaError on_idle(const Event& event);
-    OtaError on_downloading(const Event& event);
-    OtaError on_installing(const Event& event);
-    OtaError on_done(const Event& event);
-    OtaError on_failed(const Event& event);
-    OtaError on_rebooting(const Event& event);
+    void remove_uploaded();
 
-    OtaError begin_install(const std::string& url);
-    void  begin_reboot();
-    void  finish_install();
-    void  fail_install(const std::string& error);
-    void  remove_uploaded();
-    void  fail_reboot(const std::string& error);
-
-    void enter(OtaState state);
+    void change_state(OtaState state);
     void update_percent(int percent);
-    void set_available(std::optional<Manifest> manifest);
-    void notify(OtaChange change);
+    void notify_ota() { if (on_ota_changed_) on_ota_changed_(); }
 
+    static std::vector<std::uint64_t> parse_version(const std::string& version);
+    bool is_new_version_available(const std::string& manifest_version) const;
+
+    SystemStatus               boot_;
     std::unique_ptr<Installer> installer_;
-    std::unique_ptr<Rebooter>  rebooter_;
+    Process                    reboot_;
     RollbackMarker             marker_;
-    const SystemInfo&          sys_;
-    std::optional<std::string> running_version_;
     bool                       force_update_ = false;
     std::string                upload_dir_;
-    std::string                file_version_;   // version của install_file đang chờ begin_install
-    Snapshot                   snap_;
-    ChangeHandler              on_change_;
+    std::string                file_version_;   // version của install_file đang chờ dispatch
+    Manifest                   new_manifest_;
+    bool                       has_new_manifest_ = false;
+
+    OtaState    state_   = OtaState::idle;
+    int         percent_ = 0;
+    std::string install_source_;
+    std::string install_version_;
+    std::string install_url_;
+    std::string error_;     // mã lỗi của section ota, rỗng khi không có lỗi
+    std::string rolled_back_;
+    Manifest    manifest_;
+
+    ChangeHandler on_ota_changed_;
+    ChangeHandler on_manifest_changed_;
+    ChangeHandler on_rollback_changed_;
 };
 
 } // namespace sensornode::ota

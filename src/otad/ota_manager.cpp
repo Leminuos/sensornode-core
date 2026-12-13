@@ -1,296 +1,386 @@
-/*
- * Máy trạng thái OTA
- * ==================
- *
- *   +------+  install   +-------------+  install_progress  +------------+  install_ok  +------+
- *   | idle | ---------> | downloading | -----------------> | installing | -----------> | done |
- *   +------+            +-------------+                    +------------+              +------+
- *                          ^     |                               |                        |  ^
- *                          |     | install_failed                | install_failed  reboot |  | reboot_failed
- *                  install |     v                               |                        v  |
- *                          | +--------+                          |                   +-----------+
- *                          +-| failed | <------------------------+                   | rebooting |
- *                            +--------+                                              +-----------+
- */
-
 #include "otad/ota_manager.h"
 
 #include "common/core/log.h"
+
+#include <nlohmann/json.hpp>
 
 #include <sys/stat.h>
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cerrno>
+#include <exception>
+#include <vector>
 
 namespace sensornode::ota {
 
 const char* state_name(OtaState state) {
     switch (state) {
-    case OtaState::idle:        return "idle";
-    case OtaState::downloading: return "downloading";
-    case OtaState::installing:  return "installing";
-    case OtaState::done:        return "done";
-    case OtaState::failed:      return "failed";
-    case OtaState::rebooting:   return "rebooting";
+    case OtaState::idle:            return "idle";
+    case OtaState::downloading:     return "downloading";
+    case OtaState::download_failed: return "download_failed";
+    case OtaState::installing:      return "installing";
+    case OtaState::install_failed:  return "install_failed";
+    case OtaState::installed:       return "installed";
+    case OtaState::rebooting:       return "rebooting";
     }
     return "unknown";
 }
 
-OtaManager::OtaManager(std::unique_ptr<Installer> installer, std::unique_ptr<Rebooter> rebooter,
-                       const SystemInfo& sys, const SystemStatus& status, std::string pending_path)
-    : installer_(std::move(installer)),
-      rebooter_(std::move(rebooter)),
-      marker_(std::move(pending_path)),
-      sys_(sys),
-      running_version_(status.sw_version) {
-    if (status.reboot_pending()) {
-        snap_.state   = OtaState::done;
-        snap_.percent = 100;
+namespace {
+
+const std::vector<std::string> kRebootCmd = {"systemctl", "reboot"};
+
+constexpr std::size_t kMaxManifestSize = 4096;
+constexpr std::size_t kMaxVersionLen   = 64;
+constexpr std::size_t kMaxUrlLen       = 1024;
+
+/**
+ * 1 đến 64 ký tự [0-9A-Za-z.+_~-], bắt đầu bằng chữ số.
+ */
+bool is_valid_version(const std::string& version) {
+    if (version.empty() || version.size() > kMaxVersionLen) return false;
+    if (!std::isdigit(static_cast<unsigned char>(version.front()))) return false;
+    return std::all_of(version.begin(), version.end(), [](unsigned char ch) {
+        return std::isalnum(ch) || ch == '.' || ch == '+' || ch == '_' || ch == '~' || ch == '-';
+    });
+}
+
+/**
+ * http(s) url không có khoảng trắng và ký tự điều khiển.
+ */
+bool is_valid_url(const std::string& url) {
+    if (url.empty() || url.size() > kMaxUrlLen) return false;
+    if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) return false;
+    return std::none_of(url.begin(), url.end(), [](unsigned char c) { return c <= 0x20 || c == 0x7f; });
+}
+
+} // namespace
+
+/**
+ * Đọc trạng thái A/B lúc khởi động. Đã cài xong mà chưa reboot thì bắt đầu ở installed.
+ */
+OtaManager::OtaManager(bool fake_installer, std::string pending_path)
+    : marker_(std::move(pending_path)) {
+    boot_ = SystemInfo::read();
+
+    if (fake_installer) {
+        SN_LOG_INFO("ota", "installer=fake");
+        installer_ = make_fake_installer();
     }
-    snap_.rolled_back = marker_.check(status);
+    else {
+        SN_LOG_INFO("ota", "installer=swupdate tool=%s progress=%s", kSwupdateTool, kProgressSocket);
+        installer_ = make_swupdate_installer();
+    }
+
+    if (boot_.reboot_pending()) state_ = OtaState::installed;
+
+    rolled_back_ = marker_.check(boot_);
 
     installer_->on_event([this](const Event& event) { dispatch(event); });
-    rebooter_->on_event([this](const Event& event) { dispatch(event); });
+    
+    reboot_.on_output([](const std::string& line) {
+        SN_LOG_INFO("reboot", "%s", line.c_str());
+    });
+
+    reboot_.on_exit([this](const Process::ExitStatus& status) {
+        SN_LOG_INFO("reboot", "command finished: %s", status.describe().c_str());
+        if (status.success()) return;
+        dispatch({EventType::reboot_failed});
+    });
 }
 
 OtaError OtaManager::dispatch(const Event& event) {
-    switch (snap_.state) {
-    case OtaState::idle:        return on_idle(event);
-    case OtaState::downloading: return on_downloading(event);
-    case OtaState::installing:  return on_installing(event);
-    case OtaState::done:        return on_done(event);
-    case OtaState::failed:      return on_failed(event);
-    case OtaState::rebooting:   return on_rebooting(event);
-    }
-    return OtaError::none;
-}
+    const OtaState state = state_;
+    const bool working = state == OtaState::downloading || state == OtaState::installing;
 
-OtaError OtaManager::on_idle(const Event& event) {
-    switch (event.type) {
-    case EventType::install: return begin_install(event.text);
-    case EventType::reboot:  return OtaError::no_update_installed;
-    case EventType::download_progress:
-    case EventType::install_progress:
-    case EventType::install_ok:
-    case EventType::install_failed:
-    case EventType::reboot_failed:
-        break;
-    }
-    return OtaError::none;
-}
-
-OtaError OtaManager::on_downloading(const Event& event) {
     switch (event.type) {
     case EventType::install:
+        if (state == OtaState::idle || state == OtaState::download_failed || state == OtaState::install_failed) {
+            const std::string& url = event.url;
+            const bool from_file = !url.empty() && url.front() == '/';
+            if (url.empty() && manifest_.version.empty()) return OtaError::no_update;
+            const std::string target = url.empty() ? manifest_.url : url;
+            if (!from_file && !is_valid_url(target)) return OtaError::invalid_url;
+            if (SystemInfo::read().trial_boot()) return OtaError::trial_boot;
+
+            install_url_     = target;
+            install_source_  = from_file ? "file" : "server";
+            install_version_ = from_file ? file_version_ : ((manifest_.url == target) ? manifest_.version : std::string());
+            error_.clear();
+            percent_  = 0;
+            SN_LOG_NOTICE("ota", "install started url=%s", log::quote(target).c_str());
+
+            change_state(from_file ? OtaState::installing : OtaState::downloading);
+
+            if (!installer_->start(target)) {
+                SN_LOG_ERR("ota", "cannot start installer: %s", installer_->error().c_str());
+                dispatch({EventType::install_failed, 0, {}, "start_failed"});
+            }
+            return OtaError::none;
+        }
+        if (working) return OtaError::busy;
+        return OtaError::reboot_pending;    // installed, rebooting
+
     case EventType::reboot:
-        return OtaError::busy;
+        if (state == OtaState::installed) {
+            error_.clear();
+            SN_LOG_NOTICE("ota", "reboot requested");
+            change_state(OtaState::rebooting);
+
+            try {
+                reboot_.start(kRebootCmd);
+            } catch (const std::exception& e) {
+                SN_LOG_ERR("reboot", "spawn failed: %s", e.what());
+                dispatch({EventType::reboot_failed});
+                return OtaError::none;
+            }
+            SN_LOG_NOTICE("reboot", "spawned pid=%d", static_cast<int>(reboot_.pid()));
+            return OtaError::none;
+        }
+        if (state == OtaState::rebooting) return OtaError::already_rebooting;
+        if (working) return OtaError::busy;
+        return OtaError::nothing_installed;   // idle, download_failed, install_failed
+
     case EventType::download_progress:
-        update_percent(event.percent);
+        if (state == OtaState::downloading) update_percent(event.percent);
         break;
+
     case EventType::install_progress:
-        snap_.percent = std::clamp(event.percent, 0, 100);
-        enter(OtaState::installing);
+        if (state == OtaState::downloading) {
+            percent_ = std::clamp(event.percent, 0, 100);
+            change_state(OtaState::installing);
+        }
+        else if (state == OtaState::installing) {
+            update_percent(event.percent);
+        }
         break;
+
     case EventType::install_ok:
-        finish_install();
+        if (working) {
+            SN_LOG_NOTICE("ota", "install succeeded url=%s", log::quote(install_url_).c_str());
+            marker_.record(install_version_);
+            remove_uploaded();
+            change_state(OtaState::installed);
+
+            if (!manifest_.version.empty() && manifest_.url == install_url_) clear_manifest();
+        }
         break;
+
     case EventType::install_failed:
-        fail_install(event.text);
+        if (working) fail_install(event);
         break;
+
     case EventType::reboot_failed:
+        if (state == OtaState::rebooting) {
+            error_ = "reboot_failed";
+            change_state(OtaState::installed);
+        }
         break;
     }
+
     return OtaError::none;
 }
 
-OtaError OtaManager::on_installing(const Event& event) {
-    switch (event.type) {
-    case EventType::install:
-    case EventType::reboot:
-        return OtaError::busy;
-    case EventType::install_progress:
-        update_percent(event.percent);
-        break;
-    case EventType::install_ok:
-        finish_install();
-        break;
-    case EventType::install_failed:
-        fail_install(event.text);
-        break;
-    case EventType::download_progress:
-    case EventType::reboot_failed:
-        break;
-    }
-    return OtaError::none;
-}
+void OtaManager::fail_install(const Event& event) {
+    error_ = event.error.empty() ? "unknown" : event.error;
 
-OtaError OtaManager::on_done(const Event& event) {
-    switch (event.type) {
-    case EventType::install:
-        return OtaError::reboot_pending;
-    case EventType::reboot:
-        begin_reboot();
-        break;
-    case EventType::download_progress:
-    case EventType::install_progress:
-    case EventType::install_ok:
-    case EventType::install_failed:
-    case EventType::reboot_failed:
-        break;
-    }
-    return OtaError::none;
-}
+    const bool download_error = (error_ == "network_error") || (error_ == "http_error") ||
+                                ((error_ == "unknown") && (state_ == OtaState::downloading));
 
-OtaError OtaManager::on_failed(const Event& event) {
-    return on_idle(event);
-}
-
-OtaError OtaManager::on_rebooting(const Event& event) {
-    switch (event.type) {
-    case EventType::install:
-        return OtaError::reboot_pending;
-    case EventType::reboot:
-        return OtaError::already_rebooting;
-    case EventType::reboot_failed:
-        fail_reboot(event.text);
-        break;
-    case EventType::download_progress:
-    case EventType::install_progress:
-    case EventType::install_ok:
-    case EventType::install_failed:
-        break;
-    }
-    return OtaError::none;
+    SN_LOG_ERR("ota", "install failed error=%s url=%s", error_.c_str(), log::quote(install_url_).c_str());
+    remove_uploaded();
+    change_state(download_error ? OtaState::download_failed : OtaState::install_failed);
 }
 
 OtaError OtaManager::install_file(const std::string& path, const std::string& version) {
     const std::string prefix = upload_dir_ + "/";
     struct stat sb{};
+
     if (upload_dir_.empty() || path.rfind(prefix, 0) != 0 || path.find("..") != std::string::npos ||
         path.find('/', prefix.size()) != std::string::npos || ::stat(path.c_str(), &sb) != 0 || !S_ISREG(sb.st_mode)) {
         SN_LOG_WARN("ota", "install file rejected path=%s", log::quote(path).c_str());
         return OtaError::invalid_file;
     }
+    
+    if (!version.empty() && !is_valid_version(version)) {
+        SN_LOG_WARN("ota", "install file rejected version=%s", log::quote(version).c_str());
+        return OtaError::invalid_file;
+    }
+
     file_version_ = version;
     const OtaError err = dispatch({EventType::install, 0, path});
     file_version_.clear();
     return err;
 }
 
-OtaError OtaManager::begin_install(const std::string& url) {
-    const bool file = !url.empty() && url.front() == '/';
-    if (url.empty() && !snap_.available) return OtaError::no_update_available;
-    const std::string target = url.empty() ? snap_.available->url : url;
-    if (!file && !valid_url(target)) return OtaError::invalid_url;
-    if (sys_.read().trial_boot()) return OtaError::trial_boot;
-
-    snap_.url     = target;
-    snap_.source  = file ? "file" : "server";
-    snap_.version = file ? file_version_
-                  : snap_.available && snap_.available->url == target ? snap_.available->version : std::string();
-    snap_.error.clear();
-    snap_.failed_in.clear();
-    snap_.percent = 0;
-    SN_LOG_NOTICE("ota", "install started url=%s", log::quote(target).c_str());
-    enter(OtaState::downloading);
-
-    if (!installer_->start(target)) fail_install(installer_->error());
-    return OtaError::none;
-}
-
-void OtaManager::begin_reboot() {
-    snap_.error.clear();
-    SN_LOG_NOTICE("ota", "reboot requested");
-    enter(OtaState::rebooting);
-
-    if (!rebooter_->start()) fail_reboot(rebooter_->error());
-}
-
-void OtaManager::finish_install() {
-    snap_.percent = 100;
-    SN_LOG_NOTICE("ota", "install succeeded url=%s", log::quote(snap_.url).c_str());
-    marker_.record(snap_.version);
-    if (snap_.available && snap_.available->url == snap_.url) snap_.available.reset();
-    remove_uploaded();
-    enter(OtaState::done);
-}
-
 void OtaManager::remove_uploaded() {
-    if (snap_.source != "file") return;
-    if (::unlink(snap_.url.c_str()) != 0) {
-        SN_LOG_WARN("ota", "remove uploaded file failed: %s path=%s", log::errstr(errno).c_str(), snap_.url.c_str());
+    if (install_source_ != "file") return;
+    if (::unlink(install_url_.c_str()) != 0) {
+        SN_LOG_WARN("ota", "remove uploaded file failed: %s path=%s", log::errstr(errno).c_str(), install_url_.c_str());
     }
 }
 
 void OtaManager::dismiss_rollback() {
-    if (snap_.rolled_back.empty()) return;
+    if (rolled_back_.empty()) return;
 
     marker_.clear();
-    snap_.rolled_back.clear();
-    notify(OtaChange::rollback);
+    rolled_back_.clear();
+    if (on_rollback_changed_) on_rollback_changed_();
 }
 
-void OtaManager::fail_install(const std::string& error) {
-    snap_.error     = error.empty() ? "unknown error" : error;
-    snap_.failed_in = snap_.state == OtaState::installing ? "install" : "download";
-    SN_LOG_ERR("ota", "install failed in %s: %s url=%s", snap_.failed_in.c_str(), snap_.error.c_str(),
-               log::quote(snap_.url).c_str());
-    remove_uploaded();
-    enter(OtaState::failed);
-}
-
-void OtaManager::fail_reboot(const std::string& error) {
-    snap_.error = "reboot failed: " + error;
-    SN_LOG_ERR("ota", "%s", snap_.error.c_str());
-    enter(OtaState::done);
-}
-
-void OtaManager::enter(OtaState state) {
-    snap_.state = state;
+void OtaManager::change_state(OtaState state) {
+    state_ = state;
     SN_LOG_INFO("ota", "state=%s", state_name(state));
-    notify(OtaChange::state);
+    notify_ota();
 }
 
-// SWUpdate gửi progress rất dày, chỉ báo client khi phần trăm đổi.
 void OtaManager::update_percent(int percent) {
     percent = std::clamp(percent, 0, 100);
-    if (percent == snap_.percent) return;
-    snap_.percent = percent;
-    notify(OtaChange::progress);
+    if (percent == percent_) return;
+
+    percent_ = percent;
+    notify_ota();
 }
 
-void OtaManager::offer(std::optional<Manifest> manifest) {
-    if (manifest && force_update_) {
-        SN_LOG_INFO("ota", "manifest accepted (force-update) version=%s running=%s",
-                    manifest->version.c_str(), running_version_ ? running_version_->c_str() : "?");
-    } else if (manifest) {
-        if (!running_version_) {
-            SN_LOG_WARN("ota", "manifest ignored: running version unknown version=%s", manifest->version.c_str());
-            manifest.reset();
-        } else if (compare_versions(manifest->version, *running_version_) <= 0) {
-            SN_LOG_INFO("ota", "manifest not newer version=%s running=%s",
-                        manifest->version.c_str(), running_version_->c_str());
-            manifest.reset();
+/**
+ * Tách version thành các số theo dấu chấm, mỗi cụm chỉ lấy các chữ số ở đầu: "0.10.2-rc1" -> {0, 10, 2}.
+ */
+std::vector<std::uint64_t> OtaManager::parse_version(const std::string& version) {
+    std::vector<std::uint64_t> numbers;
+    std::uint64_t number = 0;
+    bool in_digits = true;
+
+    for (const char c : version) {
+        if (c == '.') {
+            numbers.push_back(number);
+            number = 0;
+            in_digits = true;
+        } 
+        else if (in_digits && std::isdigit(static_cast<unsigned char>(c))) {
+            number = std::min<std::uint64_t>(number * 10 + static_cast<std::uint64_t>(c - '0'), 1'000'000'000);
+        }
+        else {
+            in_digits = false;
         }
     }
-    set_available(std::move(manifest));
+    numbers.push_back(number);
+    return numbers;
 }
 
-void OtaManager::set_available(std::optional<Manifest> manifest) {
-    if (manifest == snap_.available) return;
-    snap_.available = std::move(manifest);
-    if (snap_.available) {
-        SN_LOG_NOTICE("ota", "update available version=%s url=%s", snap_.available->version.c_str(),
-                      log::quote(snap_.available->url).c_str());
-    } else {
-        SN_LOG_INFO("ota", "no update available");
+/**
+ * So với sw_version đang chạy từng số từ trái sang, cụm thiếu tính là 0: "0.10.0" mới hơn "0.9.1".
+ */
+bool OtaManager::is_new_version_available(const std::string& manifest_version) const {
+    const auto manifest_numbers = parse_version(manifest_version);
+    const auto running_numbers  = parse_version(boot_.sw_version);
+    const std::size_t count = std::max(manifest_numbers.size(), running_numbers.size());
+
+    for (std::size_t i = 0; i < count; ++i) {
+        const std::uint64_t manifest_number = i < manifest_numbers.size() ? manifest_numbers[i] : 0;
+        const std::uint64_t running_number  = i < running_numbers.size()  ? running_numbers[i]  : 0;
+        if (manifest_number != running_number) return manifest_number > running_number;
     }
-    notify(OtaChange::available);
+    return false;
 }
 
-void OtaManager::notify(OtaChange change) {
-    if (on_change_) on_change_(change, snap_);
+/**
+ * Bật has_new_manifest khi payload là manifest hợp lệ và mới hơn bản đang chạy.
+ * Với --force-update thì mọi manifest hợp lệ đều được nhận.
+ */
+void OtaManager::check_new_manifest(std::string_view payload) {
+    using nlohmann::json;
+
+    has_new_manifest_ = false;
+
+    if (payload.size() > kMaxManifestSize) {
+        SN_LOG_WARN("ota", "manifest rejected: payload too large size=%zu", payload.size());
+        return;
+    }
+
+    const json j = json::parse(payload, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) {
+        SN_LOG_WARN("ota", "manifest rejected: invalid json");
+        return;
+    }
+
+    Manifest manifest;
+
+    const auto version = j.find("version");
+    if (version == j.end() || !version->is_string() || !is_valid_version(version->get<std::string>())) {
+        SN_LOG_WARN("ota", "manifest rejected: invalid version");
+        return;
+    }
+    manifest.version = version->get<std::string>();
+
+    const auto url = j.find("url");
+    if (url == j.end() || !url->is_string() || !is_valid_url(url->get<std::string>())) {
+        SN_LOG_WARN("ota", "manifest rejected: invalid url");
+        return;
+    }
+    manifest.url = url->get<std::string>();
+
+    const auto size = j.find("size");
+    if (size != j.end()) {
+        if (!size->is_number_unsigned()) {
+            SN_LOG_WARN("ota", "manifest rejected: invalid size");
+            return;
+        }
+        manifest.size = size->get<std::uint64_t>();
+    }
+
+    const auto sha256 = j.find("sha256");
+    if (sha256 != j.end()) {
+        if (!sha256->is_string() || sha256->get_ref<const std::string&>().size() != 64 ||
+            !std::all_of(sha256->get_ref<const std::string&>().begin(), sha256->get_ref<const std::string&>().end(),
+                         [](unsigned char c) { return std::isxdigit(c); })) {
+            SN_LOG_WARN("ota", "manifest rejected: invalid sha256");
+            return;
+        }
+        manifest.sha256 = sha256->get<std::string>();
+        std::transform(manifest.sha256.begin(), manifest.sha256.end(), manifest.sha256.begin(),
+                       [](unsigned char c) { return std::tolower(c); });
+    }
+
+    // --force-update: nhận mọi manifest hợp lệ, không so version.
+    if (force_update_) {
+        SN_LOG_INFO("ota", "manifest accepted (force-update) version=%s", manifest.version.c_str());
+        new_manifest_     = std::move(manifest);
+        has_new_manifest_ = true;
+        return;
+    }
+
+    if (boot_.sw_version.empty()) {
+        SN_LOG_WARN("ota", "manifest ignored: running version unknown version=%s", manifest.version.c_str());
+        return;
+    }
+
+    if (!is_new_version_available(manifest.version)) {
+        SN_LOG_INFO("ota", "manifest not newer version=%s", manifest.version.c_str());
+        return;
+    }
+
+    new_manifest_     = std::move(manifest);
+    has_new_manifest_ = true;
+}
+
+void OtaManager::set_manifest() {
+    if (!has_new_manifest_) return;
+
+    has_new_manifest_ = false;
+    if (new_manifest_ == manifest_) return;
+
+    manifest_ = new_manifest_;
+    if (on_manifest_changed_) on_manifest_changed_();
+}
+
+void OtaManager::clear_manifest() {
+    if (manifest_.version.empty()) return;
+
+    manifest_ = {};
+    SN_LOG_INFO("ota", "no update available");
+    if (on_manifest_changed_) on_manifest_changed_();
 }
 
 } // namespace sensornode::ota

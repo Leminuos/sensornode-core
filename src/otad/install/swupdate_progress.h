@@ -11,7 +11,7 @@ namespace sensornode::ota {
 
 class ProgressClient {
 public:
-    ProgressClient(std::string path, const EventHandler& handler);
+    explicit ProgressClient(const EventHandler& handler);
     ~ProgressClient();
 
     ProgressClient(const ProgressClient&) = delete;
@@ -25,7 +25,6 @@ private:
     void on_readable();
     void dispatch(const progress_msg& msg);
     void disconnect();
-    std::string         path_;
     const EventHandler& handler_;
     Timer               retry_;
     int                 fd_        = -1;

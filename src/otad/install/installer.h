@@ -7,6 +7,9 @@
 
 namespace sensornode::ota {
 
+constexpr const char* kSwupdateTool   = "/usr/bin/09-swupdate-args";
+constexpr const char* kProgressSocket = "/tmp/swupdateprog";
+
 class Installer {
 public:
     virtual ~Installer() = default;
@@ -22,10 +25,8 @@ protected:
     std::string  error_;
 };
 
-// Giả lập tải + cài bằng timer, url chứa fail thì lỗi giữa lúc cài.
 std::unique_ptr<Installer> make_fake_installer();
 
-// Chạy `tool <url>` (09-swupdate-args)
-std::unique_ptr<Installer> make_swupdate_installer(std::string tool, std::string progress_socket);
+std::unique_ptr<Installer> make_swupdate_installer();
 
 } // namespace sensornode::ota

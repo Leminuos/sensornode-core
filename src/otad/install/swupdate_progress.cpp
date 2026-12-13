@@ -2,6 +2,7 @@
 
 #include "common/core/event_loop.h"
 #include "common/core/log.h"
+#include "otad/install/installer.h"
 
 #include <progress_ipc.h>
 
@@ -28,9 +29,8 @@ std::string field(const char* chars, std::size_t max_len) {
 
 } // namespace
 
-ProgressClient::ProgressClient(std::string path, const EventHandler& handler)
-    : path_(std::move(path)),
-      handler_(handler),
+ProgressClient::ProgressClient(const EventHandler& handler)
+    : handler_(handler),
       retry_([this](std::uint64_t) { try_connect(); }) {}
 
 ProgressClient::~ProgressClient() {
@@ -50,13 +50,13 @@ void ProgressClient::stop() {
 }
 
 void ProgressClient::try_connect() {
-    const int fd = progress_ipc_connect_with_path(path_.c_str(), false);
+    const int fd = progress_ipc_connect_with_path(kProgressSocket, false);
     if (fd < 0) return;
 
     retry_.stop();
     fd_ = fd;
     EventLoop::instance().add(fd_, EPOLLIN, [this](std::uint32_t) { on_readable(); });
-    SN_LOG_INFO("swupdate", "progress connected path=%s", path_.c_str());
+    SN_LOG_INFO("swupdate", "progress connected path=%s", kProgressSocket);
 }
 
 void ProgressClient::on_readable() {

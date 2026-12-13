@@ -1,15 +1,14 @@
 #pragma once
 
 #include "otad/error.h"
-#include "otad/manifest.h"
 
+#include <cstdint>
 #include <functional>
-#include <optional>
 #include <string>
 
 namespace sensornode::ota {
 
-enum class OtaState { idle, downloading, installing, done, failed, rebooting };
+enum class OtaState { idle, downloading, download_failed, installing, install_failed, installed, rebooting };
 
 const char* state_name(OtaState state);
 
@@ -26,23 +25,21 @@ enum class EventType {
 struct Event {
     EventType   type;
     int         percent = 0;
-    std::string text    = {};
+    std::string url     = {};
+    std::string error   = {};
 };
 
 using EventHandler = std::function<void(const Event&)>;
 
-struct Snapshot {
-    OtaState    state   = OtaState::idle;
-    int         percent = 0;
-    std::string url;
-    std::string error;
-    std::string failed_in;      // "download" hoặc "install" khi state là failed
-    std::string source;         // "server" hoặc "file", rỗng khi chưa cài lần nào
-    std::string version;        // version đang cài, rỗng nếu cài theo url ngoài manifest
-    std::string rolled_back;    // version vừa bị U-Boot rollback, rỗng nếu không có
-    std::optional<Manifest> available;
-};
+struct Manifest {
+    std::string   version;
+    std::string   url;
+    std::uint64_t size = 0;
+    std::string   sha256;
 
-enum class OtaChange { state, progress, available, rollback };
+    bool operator==(const Manifest& o) const {
+        return version == o.version && url == o.url && size == o.size && sha256 == o.sha256;
+    }
+};
 
 } // namespace sensornode::ota

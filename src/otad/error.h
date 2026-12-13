@@ -2,48 +2,31 @@
 
 namespace sensornode::ota {
 
-// Mọi lỗi otad báo ra. error_name() là chuỗi gửi cho client, xem docs/PROTOCOL.md.
 enum class OtaError {
     none,
-    invalid_json,
-    missing_cmd,
-    unknown_command,
-    no_update_available,
+    no_update,
     invalid_url,
+    invalid_file,
     busy,
     reboot_pending,
-    no_update_installed,
-    already_rebooting,
     trial_boot,
-    mqtt_unavailable,
-    invalid_file,
-    payload_too_large,
-    invalid_version,
-    invalid_size,
-    invalid_sha256,
+    nothing_installed,
+    already_rebooting,
 };
 
-inline const char* error_name(OtaError error) {
+inline const char* error_code(OtaError error) {
     switch (error) {
-    case OtaError::none:                return "";
-    case OtaError::invalid_json:        return "invalid json";
-    case OtaError::missing_cmd:         return "missing cmd";
-    case OtaError::unknown_command:     return "unknown command";
-    case OtaError::no_update_available: return "no update available";
-    case OtaError::invalid_url:         return "invalid url";
-    case OtaError::busy:                return "busy";
-    case OtaError::reboot_pending:      return "reboot pending";
-    case OtaError::no_update_installed: return "no update installed";
-    case OtaError::already_rebooting:   return "already rebooting";
-    case OtaError::trial_boot:          return "trial boot";
-    case OtaError::mqtt_unavailable:    return "mqtt unavailable";
-    case OtaError::invalid_file:        return "invalid file";
-    case OtaError::payload_too_large:   return "payload too large";
-    case OtaError::invalid_version:     return "invalid version";
-    case OtaError::invalid_size:        return "invalid size";
-    case OtaError::invalid_sha256:      return "invalid sha256";
+    case OtaError::none:              return "";
+    case OtaError::no_update:         return "no_update";
+    case OtaError::invalid_url:       return "invalid_params";
+    case OtaError::invalid_file:      return "invalid_params";
+    case OtaError::busy:              return "busy";
+    case OtaError::reboot_pending:    return "reboot_pending";
+    case OtaError::trial_boot:        return "trial_boot";
+    case OtaError::nothing_installed: return "nothing_installed";
+    case OtaError::already_rebooting: return "already_rebooting";
     }
-    return "unknown error";
+    return "internal_error";
 }
 
 } // namespace sensornode::ota

@@ -19,10 +19,15 @@ class FakeInstaller final : public Installer {
 public:
     FakeInstaller() : timer_([this](std::uint64_t) { step(); }) {}
 
+    /**
+     * url chứa "fail-download" thì lỗi lúc tải, chứa "fail" thì lỗi lúc ghi slot.
+     * Đường dẫn file bắt đầu bằng '/' thì bỏ qua giai đoạn tải như SWUpdate thật.
+     */
     bool start(const std::string& url) override {
         error_.clear();
-        fail_     = url.find("fail") != std::string::npos;
-        progress_ = EventType::download_progress;
+        fail_download_ = url.find("fail-download") != std::string::npos;
+        fail_install_  = !fail_download_ && url.find("fail") != std::string::npos;
+        progress_ = !url.empty() && url.front() == '/' ? EventType::install_progress : EventType::download_progress;
         percent_  = 0;
         timer_.start_periodic(kStepPeriod);
         return true;
@@ -32,8 +37,12 @@ private:
     void step() {
         percent_ += kStepPercent;
 
-        if (progress_ == EventType::install_progress && fail_ && percent_ >= kFailAt) {
-            finish({EventType::install_failed, 0, "simulated failure"});
+        if (progress_ == EventType::download_progress && fail_download_ && percent_ >= kFailAt) {
+            finish({EventType::install_failed, 0, {}, "network_error"});
+            return;
+        }
+        if (progress_ == EventType::install_progress && fail_install_ && percent_ >= kFailAt) {
+            finish({EventType::install_failed, 0, {}, "checksum_error"});
             return;
         }
 
@@ -56,7 +65,8 @@ private:
     Timer     timer_;
     EventType progress_ = EventType::download_progress;
     int       percent_  = 0;
-    bool      fail_     = false;
+    bool      fail_download_ = false;
+    bool      fail_install_  = false;
 };
 
 } // namespace

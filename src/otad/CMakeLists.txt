@@ -3,11 +3,7 @@ find_package(PkgConfig REQUIRED)
 pkg_check_modules(UBOOTENV REQUIRED IMPORTED_TARGET libubootenv)
 
 add_library(otad_core STATIC
-    control_server.cpp
-    manifest.cpp
     ota_manager.cpp
-    protocol.cpp
-    rebooter.cpp
     rollback.cpp
     system_info.cpp
     install/fake_installer.cpp
@@ -30,7 +26,7 @@ endif()
 
 target_link_libraries(otad_core
     PUBLIC
-        common_ipc
+        common_protocol
         common_mqtt
         nlohmann_json::nlohmann_json
     PRIVATE
@@ -38,6 +34,7 @@ target_link_libraries(otad_core
 )
 
 add_executable(sensornode-otad
+    application.cpp
     main.cpp
 )
 

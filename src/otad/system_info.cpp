@@ -1,5 +1,7 @@
 #include "otad/system_info.h"
 
+#include "common/core/log.h"
+
 #include <libuboot.h>
 
 #include <cerrno>
@@ -13,25 +15,44 @@ namespace sensornode::ota {
 
 namespace {
 
+constexpr const char* kSwVersions  = "/etc/sw-versions";
+constexpr const char* kCmdline     = "/proc/cmdline";
+constexpr const char* kFwEnvConfig = "/etc/fw_env.config";
+
 constexpr const char* kSlotADev = "/dev/mmcblk0p1";
 constexpr const char* kSlotBDev = "/dev/mmcblk0p2";
 
-std::string errno_message(int err) {
-    return std::strerror(err);
+struct UbootCtxDeleter {
+    void operator()(uboot_ctx* ctx) const { libuboot_exit(ctx); }
+};
+using UbootCtx = std::unique_ptr<uboot_ctx, UbootCtxDeleter>;
+
+// libuboot_get_env trả về chuỗi malloc, caller phải free. Biến không tồn tại thì trả về chuỗi rỗng.
+std::string get_env(uboot_ctx* ctx, const char* name) {
+    std::unique_ptr<char, decltype(&std::free)> v(libuboot_get_env(ctx, name), &std::free);
+    return v ? std::string(v.get()) : std::string();
 }
 
-std::optional<int> parse_int(const char* text) {
+int get_env_int(uboot_ctx* ctx, const char* name) {
+    const std::string value = get_env(ctx, name);
+    if (value.empty()) return -1;
+
     errno = 0;
     char* end = nullptr;
-    const long value = std::strtol(text, &end, 10);
-    if (errno != 0 || end == text || *end != '\0' || value < 0 || value > 1'000'000) return std::nullopt;
-    return static_cast<int>(value);
+    const long number = std::strtol(value.c_str(), &end, 10);
+    if (errno != 0 || *end != '\0' || number < 0 || number > 1'000'000) {
+        SN_LOG_WARN("sys", "read failed source=bootenv: invalid %s='%s'", name, value.c_str());
+        return -1;
+    }
+    return static_cast<int>(number);
 }
 
-void read_sw_version(const std::string& path, SystemStatus& status) {
-    std::ifstream f(path);
+} // namespace
+
+void SystemInfo::read_sw_version(SystemStatus& status) {
+    std::ifstream f(kSwVersions);
     if (!f) {
-        status.errors.push_back({"sw-versions", errno_message(errno)});
+        SN_LOG_WARN("sys", "read failed source=sw-versions: %s", std::strerror(errno));
         return;
     }
 
@@ -40,16 +61,16 @@ void read_sw_version(const std::string& path, SystemStatus& status) {
     const auto first = line.find_first_not_of(" \t\r");
     const auto last  = line.find_last_not_of(" \t\r");
     if (first == std::string::npos) {
-        status.errors.push_back({"sw-versions", "empty file"});
+        SN_LOG_WARN("sys", "read failed source=sw-versions: empty file");
         return;
     }
     status.sw_version = line.substr(first, last - first + 1);
 }
 
-void read_running_slot(const std::string& path, SystemStatus& status) {
-    std::ifstream f(path);
+void SystemInfo::read_running_slot(SystemStatus& status) {
+    std::ifstream f(kCmdline);
     if (!f) {
-        status.errors.push_back({"cmdline", errno_message(errno)});
+        SN_LOG_WARN("sys", "read failed source=cmdline: %s", std::strerror(errno));
         return;
     }
 
@@ -65,73 +86,51 @@ void read_running_slot(const std::string& path, SystemStatus& status) {
         } else if (dev == kSlotBDev) {
             status.running_slot = "B";
         } else {
-            status.errors.push_back({"cmdline", "root=" + dev + " is not an A/B slot"});
+            SN_LOG_WARN("sys", "read failed source=cmdline: root=%s is not an A/B slot", dev.c_str());
         }
         return;
     }
-    status.errors.push_back({"cmdline", "no root= parameter"});
+    SN_LOG_WARN("sys", "read failed source=cmdline: no root= parameter");
 }
 
-struct UbootCtxDeleter {
-    void operator()(uboot_ctx* ctx) const { libuboot_exit(ctx); }
-};
-using UbootCtx = std::unique_ptr<uboot_ctx, UbootCtxDeleter>;
-
-// libuboot_get_env trả về chuỗi malloc, caller phải free.
-std::optional<std::string> get_env(uboot_ctx* ctx, const char* name) {
-    std::unique_ptr<char, decltype(&std::free)> v(libuboot_get_env(ctx, name), &std::free);
-    if (!v) return std::nullopt;
-    return std::string(v.get());
-}
-
-std::optional<int> get_env_int(uboot_ctx* ctx, const char* name, SystemStatus& status) {
-    const auto value = get_env(ctx, name);
-    if (!value) return std::nullopt;
-    auto number = parse_int(value->c_str());
-    if (!number) status.errors.push_back({"bootenv", std::string("invalid ") + name + "='" + *value + "'"});
-    return number;
-}
-
-void read_boot_env(const std::string& config, SystemStatus& status) {
+void SystemInfo::read_boot_env(SystemStatus& status) {
     uboot_ctx* raw = nullptr;
     if (libuboot_initialize(&raw, nullptr) < 0) {
-        status.errors.push_back({"bootenv", "libuboot_initialize failed"});
+        SN_LOG_WARN("sys", "read failed source=bootenv: libuboot_initialize failed");
         return;
     }
     UbootCtx ctx(raw);
 
-    int ret = libuboot_read_config(ctx.get(), config.c_str());
+    int ret = libuboot_read_config(ctx.get(), kFwEnvConfig);
     if (ret < 0) {
-        status.errors.push_back({"bootenv", "read config " + config + ": " + errno_message(-ret)});
+        SN_LOG_WARN("sys", "read failed source=bootenv: read config %s: %s", kFwEnvConfig, std::strerror(-ret));
         return;
     }
 
     ret = libuboot_open(ctx.get());
     if (ret < 0) {
-        status.errors.push_back({"bootenv", "open: " + errno_message(-ret)});
+        SN_LOG_WARN("sys", "read failed source=bootenv: open: %s", std::strerror(-ret));
         return;
     }
 
     status.active_slot = get_env(ctx.get(), "active_slot");
-    status.ustate      = get_env_int(ctx.get(), "ustate", status);
-    status.boot_count  = get_env_int(ctx.get(), "boot_count", status);
-    status.boot_limit  = get_env_int(ctx.get(), "boot_limit", status);
+    status.ustate      = get_env_int(ctx.get(), "ustate");
+    status.boot_count  = get_env_int(ctx.get(), "boot_count");
+    status.boot_limit  = get_env_int(ctx.get(), "boot_limit");
 
-    if (status.active_slot && *status.active_slot != "A" && *status.active_slot != "B") {
-        status.errors.push_back({"bootenv", "invalid active_slot='" + *status.active_slot + "'"});
-        status.active_slot.reset();
+    if (!status.active_slot.empty() && status.active_slot != "A" && status.active_slot != "B") {
+        SN_LOG_WARN("sys", "read failed source=bootenv: invalid active_slot='%s'", status.active_slot.c_str());
+        status.active_slot.clear();
     }
 
     libuboot_close(ctx.get());
 }
 
-} // namespace
-
-SystemStatus SystemInfo::read() const {
+SystemStatus SystemInfo::read() {
     SystemStatus st;
-    read_sw_version(paths_.sw_versions, st);
-    read_running_slot(paths_.cmdline, st);
-    read_boot_env(paths_.fw_env_config, st);
+    read_sw_version(st);
+    read_running_slot(st);
+    read_boot_env(st);
     return st;
 }
 

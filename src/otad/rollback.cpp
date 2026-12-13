@@ -27,14 +27,15 @@ std::string RollbackMarker::check(const SystemStatus& status) {
     if (pending.empty()) return {};
 
     // Đang chờ reboot hoặc đang boot thử: chưa biết kết quả.
-    if (!status.ustate || *status.ustate != 0 || !status.sw_version) return {};
+    if (status.ustate != 0 || status.sw_version.empty()) return {};
 
-    if (*status.sw_version == pending) {
+    if (status.sw_version == pending) {
         SN_LOG_INFO("ota", "update committed version=%s", pending.c_str());
         clear();
         return {};
     }
-    SN_LOG_WARN("ota", "update rolled back version=%s running=%s", pending.c_str(), status.sw_version->c_str());
+    
+    SN_LOG_WARN("ota", "update rolled back version=%s running=%s", pending.c_str(), status.sw_version.c_str());
     return pending;
 }
 
