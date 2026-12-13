@@ -42,4 +42,6 @@ add_subdirectory(src/webd)
 add_subdirectory(systemd)
 
 enable_testing()
-add_subdirectory(tests)
+if(EXISTS ${PROJECT_SOURCE_DIR}/tests/CMakeLists.txt)
+    add_subdirectory(tests)
+endif()
