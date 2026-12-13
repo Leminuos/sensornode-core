@@ -2,7 +2,7 @@
 
 #include "common/core/log.h"
 #include "common/mqtt/mqtt_client.h"
-#include "telemetryd/protocol.h"
+#include "telemetryd/sensors.h"
 #include "telemetryd/storage.h"
 
 #include <algorithm>

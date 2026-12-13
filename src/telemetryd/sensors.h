@@ -1,5 +1,7 @@
 #pragma once
 
+#include <nlohmann/json.hpp>
+
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -26,6 +28,7 @@ struct Sample {
     std::vector<SensorError> errors;
 
     bool failed(const char* sensor) const;
+    int  error_of(const char* sensor) const;   // -errno của lần đọc lỗi, 0 nếu đọc được
 };
 
 class Sensors {
@@ -36,6 +39,15 @@ public:
 
     virtual void fetch(Sample& out) = 0;
 };
+
+// Cảm biến lỗi thì giá trị là null.
+nlohmann::json sample_to_json(const Sample& sample);
+
+// Mã lỗi gửi cho client từ -errno của lần đọc I2C: no_device, crc_error hoặc bus_error.
+const char* sensor_error_code(int err);
+
+// Payload publish lên MQTT topic telemetry.
+std::string make_sample_payload(const Sample& sample);
 
 std::unique_ptr<Sensors> make_i2c_sensors(const std::string& bus_path);
 

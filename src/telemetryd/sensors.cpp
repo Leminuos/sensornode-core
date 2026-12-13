@@ -6,17 +6,53 @@
 
 #include "common/core/log.h"
 
+#include <cerrno>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
 
 namespace sensornode {
 
-bool Sample::failed(const char* sensor) const {
-    for (const auto& e : errors) {
-        if (std::strcmp(e.sensor, sensor) == 0) return true;
+namespace {
+
+nlohmann::json reading(double value, bool valid) {
+    if (!valid) return nullptr;
+    return std::round(value * 100.0) / 100.0;
+}
+
+} // namespace
+
+nlohmann::json sample_to_json(const Sample& sample) {
+    return {
+        {"ts",      sample.ts_ms},
+        {"temp_c",  reading(sample.temp_c,  !sample.failed(kSht30))},
+        {"humi_rh", reading(sample.humi_rh, !sample.failed(kSht30))},
+        {"lux",     reading(sample.lux,     !sample.failed(kBh1750))},
+    };
+}
+
+const char* sensor_error_code(int err) {
+    switch (-err) {
+    case ENXIO:
+    case EREMOTEIO: return "no_device";
+    case EBADMSG:   return "crc_error";
+    default:        return "bus_error";
     }
-    return false;
+}
+
+int Sample::error_of(const char* sensor) const {
+    for (const auto& e : errors) {
+        if (std::strcmp(e.sensor, sensor) == 0) return e.err;
+    }
+    return 0;
+}
+
+std::string make_sample_payload(const Sample& sample) {
+    return sample_to_json(sample).dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+}
+
+bool Sample::failed(const char* sensor) const {
+    return error_of(sensor) != 0;
 }
 
 class I2cSensors final : public Sensors {
