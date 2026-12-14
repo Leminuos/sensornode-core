@@ -64,18 +64,18 @@ private:
     void update_last_ok(const Json& sample);
     void poll_system();
     void publish_network(Json net);
-    void wifi_reply(Reply reply, const Json& result, WebError error);
+    void send_wifi_result(HttpResponse response, const Json& result, WebError error);
 
-    void put_settings(const Request& req, Reply reply);
-    void reset_settings(Reply reply);
-    void ota_command(const std::string& method, Json params, Reply reply,
+    void put_settings(const HttpRequest& req, HttpResponse response);
+    void reset_settings(HttpResponse response);
+    void ota_command(const std::string& method, Json params, HttpResponse response,
                      std::chrono::milliseconds timeout = std::chrono::seconds(5));
-    void restart(Reply reply);
-    void put_mqtt(const Request& req, Reply reply);
-    std::unique_ptr<UploadSink> open_upload(const Request& req, Reply& reply);
-    void history(const Request& req, Reply reply);
-    void export_rows(const Request& req, Reply reply);
-    void logs(const Request& req, Reply reply);
+    void restart(HttpResponse response);
+    void put_mqtt(const HttpRequest& req, HttpResponse response);
+    std::unique_ptr<UploadSink> open_upload(const HttpRequest& req, HttpResponse& response);
+    void history(const HttpRequest& req, HttpResponse response);
+    void export_rows(const HttpRequest& req, HttpResponse response);
+    void logs(const HttpRequest& req, HttpResponse response);
     void finish_logs(bool journal_ok);
     HttpServer& http_;
     History&    history_;
@@ -99,7 +99,7 @@ private:
 
     std::unique_ptr<Process> journal_;
     std::vector<Json>        journal_entries_;
-    std::vector<std::pair<std::string, Reply>> journal_waiters_;
+    std::vector<std::pair<std::string, HttpResponse>> journal_waiters_;
 
     Timer poll_timer_;  // Timer đọc mạng và giờ mỗi 5s
     Timer ping_timer_;  // Timer gửi SSE ping mỗi 5 s.
