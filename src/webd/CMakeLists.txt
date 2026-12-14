@@ -11,11 +11,14 @@ find_package(nlohmann_json 3.10 REQUIRED)
 add_executable(sensornode-webd
     application.cpp
     main.cpp
-    api.cpp
     daemon_link.cpp
     history.cpp
     http_server.cpp
+    ota_control.cpp
+    settings_control.cpp
     sysinfo.cpp
+    web_format.cpp
+    web_state.cpp
     wifi.cpp
 )
 

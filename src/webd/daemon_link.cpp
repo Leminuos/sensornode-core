@@ -1,7 +1,6 @@
 #include "webd/daemon_link.h"
 
 #include "common/core/log.h"
-#include "common/ipc/socket_paths.h"
 #include "common/protocol/rpc.h"
 
 namespace sensornode::web {

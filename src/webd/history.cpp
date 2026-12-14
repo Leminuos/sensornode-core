@@ -23,6 +23,8 @@ struct RangeSpec {
 constexpr std::int64_t kHour = 3600 * 1000;
 constexpr std::int64_t kDay  = 24 * kHour;
 
+constexpr std::int64_t kCacheTtlMs = 15000;
+
 const RangeSpec kRanges[] = {
     {"1h",  kHour,     60 * 1000},
     {"6h",  6 * kHour, 5 * 60 * 1000},
@@ -112,6 +114,16 @@ void History::close() {
 }
 
 json History::range(const std::string& name, std::int64_t now_ms) {
+    CachedRange& cached = cache_[name];
+    if (cached.rows.is_null() || now_ms - cached.at_ms > kCacheTtlMs) {
+        json rows = query_range(name, now_ms);
+        if (rows.is_null()) return nullptr;
+        cached = {now_ms, std::move(rows)};
+    }
+    return cached.rows;
+}
+
+json History::query_range(const std::string& name, std::int64_t now_ms) {
     const RangeSpec* r = find_range(name);
     if (!r) return nullptr;
 

@@ -3,6 +3,7 @@
 #include <nlohmann/json.hpp>
 
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <string>
 
@@ -21,7 +22,7 @@ public:
     static bool valid_range(const std::string& range);
     static bool valid_export(const std::string& range);
 
-    // null khi truy vấn lỗi.
+    // Dữ liệu biểu đồ của một khoảng thời gian, cache 15 s. null khi truy vấn lỗi.
     nlohmann::json range(const std::string& range, std::int64_t now_ms);
 
     // Chuỗi rỗng khi truy vấn lỗi.
@@ -31,11 +32,18 @@ public:
     std::int64_t last_ok(const char* column);
 
 private:
+    struct CachedRange {
+        std::int64_t   at_ms = 0;
+        nlohmann::json rows  = nullptr;
+    };
+
+    nlohmann::json query_range(const std::string& range, std::int64_t now_ms);
     bool open();
     void close();
 
     std::string path_;
     sqlite3*    db_ = nullptr;
+    std::map<std::string, CachedRange> cache_;     // theo tên khoảng: "1h", "24h"…
 };
 
 } // namespace sensornode::web

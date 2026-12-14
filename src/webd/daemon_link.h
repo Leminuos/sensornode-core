@@ -1,11 +1,13 @@
 #pragma once
 
 #include "common/core/timer.h"
+#include "common/ipc/socket_paths.h"
 #include "common/ipc/unix_client.h"
 #include "webd/error.h"
 
 #include <nlohmann/json.hpp>
 
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -70,6 +72,21 @@ private:
     std::map<std::int64_t, Pending> pending_;   // request đang chờ response, theo request_id
     EventHandler on_event_;
     DownHandler  on_down_;
+};
+
+// Các daemon mà webd nói chuyện cùng.
+class Daemons {
+public:
+    DaemonLink telemetry{"telemetryd", kTelemetrySocket};
+    DaemonLink settings{"settingsd", kSettingsSocket};
+    DaemonLink ota{"otad", kOtaSocket};
+    DaemonLink power{"powerd", kPowerSocket};
+
+    std::array<DaemonLink*, 4> all() { return {&telemetry, &settings, &ota, &power}; }
+
+    void start() {
+        for (DaemonLink* link : all()) link->start();
+    }
 };
 
 } // namespace sensornode::web
