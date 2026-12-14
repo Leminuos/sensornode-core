@@ -208,17 +208,17 @@ Api::Api(HttpServer& http, History& history, Daemons daemons, Options opts)
       opts_(std::move(opts)),
       poll_timer_([this](std::uint64_t) { poll_system(); }),
       ping_timer_([this](std::uint64_t) { emit("ping", {{"ts", wall_ms()}}); }) {
-    device_ = read_device();
+    device_ = SystemInfo::read_device();
     device_["build"]   = opts_.build;
     device_["node"]    = nullptr;
     device_["mac"]     = nullptr;
-    device_["boot_ts"] = boot_time_ms();
+    device_["boot_ts"] = SystemInfo::boot_time_ms();
     sensors_ = {
         {"sht30", {{"ok", false}, {"last_ok_ts", nullptr}, {"error", nullptr}}},
         {"bh1750", {{"ok", false}, {"last_ok_ts", nullptr}, {"error", nullptr}}}
     };
-    network_ = read_network();
-    time_    = read_time();
+    network_ = SystemInfo::read_network();
+    time_    = SystemInfo::read_time();
 
     d_.telemetry.on_event([this](const std::string& event, const json& data) { on_telemetry(event, data); });
     d_.settings.on_event([this](const std::string& event, const json& data) { on_settings(event, data); });
@@ -460,7 +460,7 @@ void Api::refresh_system() {
 
 // Mỗi 5 s đọc trạng thái mạng và giờ. 
 void Api::poll_system() {
-    json net = read_network();
+    json net = SystemInfo::read_network();
     // Tên mạng, tín hiệu, bảo mật chỉ wpa_supplicant biết.
     if (net["wifi"].is_object() && d_.wifi.available()) {
         d_.wifi.status([this, net](const json& wifi_status) mutable {
@@ -474,7 +474,7 @@ void Api::poll_system() {
     } else {
         publish_network(std::move(net));
     }
-    json now_time = read_time();
+    json now_time = SystemInfo::read_time();
     if (now_time != time_) {
         time_ = std::move(now_time);
         emit("time", time_);
@@ -492,8 +492,8 @@ void Api::routes() {
     http_.route("GET", "/api/export", [this](const HttpRequest& req, HttpResponse response) { export_rows(req, std::move(response)); });
     http_.route("GET", "/api/logs", [this](const HttpRequest& req, HttpResponse response) { logs(req, std::move(response)); });
     http_.route("GET", "/api/system", [this](const HttpRequest&, HttpResponse response) {
-        json resources = read_resources();
-        resources["uptime_s"] = (wall_ms() - boot_time_ms()) / 1000;
+        json resources = SystemInfo::read_resources();
+        resources["uptime_s"] = (wall_ms() - SystemInfo::boot_time_ms()) / 1000;
         resources["kernel"]   = device_["kernel"];
         response.json(200, resources);
     });
