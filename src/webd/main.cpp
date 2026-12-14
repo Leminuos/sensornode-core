@@ -1,5 +1,6 @@
 #include "common/core/log.h"
 #include "webd/application.h"
+#include "webd/sysinfo.h"
 
 #include "git_version.h"
 
@@ -111,7 +112,7 @@ int main(int argc, char* argv[])
         return 2;
     }
 
-    if (cfg.build.empty()) cfg.build = sensornode::web::read_build();
+    if (cfg.build.empty()) cfg.build = sensornode::web::SystemInfo::read_build();
 
     try {
         sensornode::log::init();
