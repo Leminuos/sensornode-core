@@ -14,13 +14,6 @@ namespace sensornode::web {
 
 namespace {
 
-HttpServer::Options http_options(const Config& cfg) {
-    HttpServer::Options opts;
-    opts.bind       = cfg.bind;
-    opts.port       = cfg.port;
-    return opts;
-}
-
 Api::Options api_options(const Config& cfg) {
     Api::Options opts;
     opts.build      = cfg.build;
@@ -32,7 +25,6 @@ Api::Options api_options(const Config& cfg) {
 
 Application::Application(const Config& cfg)
     : signals_{SIGTERM, SIGINT, SIGHUP}
-    , http_(http_options(cfg))
     , history_(cfg.db_path)
     , telemetry_("telemetryd", kTelemetrySocket)
     , settings_("settingsd", kSettingsSocket)
@@ -41,6 +33,7 @@ Application::Application(const Config& cfg)
     , api_(http_, history_, {telemetry_, settings_, ota_, power_, wifi_}, api_options(cfg))
     , watchdog_([] { return true; })
 {
+    http_.listen(cfg.bind, cfg.port);
     SN_LOG_INFO("http", "listening addr=%s port=%d", cfg.bind.c_str(), cfg.port);
 
     EventLoop::instance().add(signals_.getfd(), EPOLLIN, [this](std::uint32_t) {

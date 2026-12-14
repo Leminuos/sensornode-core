@@ -80,11 +80,11 @@ bool busy_error(const std::string& code) {
            code == "nothing_installed";
 }
 
-void reply_daemon_error(Reply& reply, const DaemonLink::Result& result) {
-    if (result.error != WebError::rejected)   reply.error(503, "daemon_unavailable");
-    else if (busy_error(result.code))         reply.error(409, "busy");
-    else if (result.code == "invalid_params") reply.error(400, "invalid_value");
-    else                                      reply.error(400, "bad_request");
+void send_daemon_error(HttpResponse& response, const DaemonLink::Result& result) {
+    if (result.error != WebError::rejected)   response.error(503, "daemon_unavailable");
+    else if (busy_error(result.code))         response.error(409, "busy");
+    else if (result.code == "invalid_params") response.error(400, "invalid_value");
+    else                                      response.error(400, "bad_request");
 }
 
 // Trạng thái MQTT theo định dạng web từ section mqtt của telemetryd.
@@ -487,100 +487,100 @@ void Api::routes() {
         http_.sse_send(id, "state", state().dump(-1, ' ', false, json::error_handler_t::replace));
     });
 
-    http_.route("GET", "/api/state", [this](const Request&, Reply reply) { reply.json(200, state()); });
-    http_.route("GET", "/api/history", [this](const Request& req, Reply reply) { history(req, std::move(reply)); });
-    http_.route("GET", "/api/export", [this](const Request& req, Reply reply) { export_rows(req, std::move(reply)); });
-    http_.route("GET", "/api/logs", [this](const Request& req, Reply reply) { logs(req, std::move(reply)); });
-    http_.route("GET", "/api/system", [this](const Request&, Reply reply) {
+    http_.route("GET", "/api/state", [this](const HttpRequest&, HttpResponse response) { response.json(200, state()); });
+    http_.route("GET", "/api/history", [this](const HttpRequest& req, HttpResponse response) { history(req, std::move(response)); });
+    http_.route("GET", "/api/export", [this](const HttpRequest& req, HttpResponse response) { export_rows(req, std::move(response)); });
+    http_.route("GET", "/api/logs", [this](const HttpRequest& req, HttpResponse response) { logs(req, std::move(response)); });
+    http_.route("GET", "/api/system", [this](const HttpRequest&, HttpResponse response) {
         json resources = read_resources();
         resources["uptime_s"] = (wall_ms() - boot_time_ms()) / 1000;
         resources["kernel"]   = device_["kernel"];
-        reply.json(200, resources);
+        response.json(200, resources);
     });
 
-    http_.route("PUT", "/api/settings", [this](const Request& req, Reply reply) {
-        put_settings(req, std::move(reply));
+    http_.route("PUT", "/api/settings", [this](const HttpRequest& req, HttpResponse response) {
+        put_settings(req, std::move(response));
     });
-    http_.route("POST", "/api/settings/reset", [this](const Request&, Reply reply) {
-        reset_settings(std::move(reply));
+    http_.route("POST", "/api/settings/reset", [this](const HttpRequest&, HttpResponse response) {
+        reset_settings(std::move(response));
     });
 
     // otad luôn giữ manifest mới nhất khi đang nối broker, nên chỉ cần đọc manifest kèm trạng thái MQTT.
-    http_.route("POST", "/api/ota/check", [this](const Request&, Reply reply) {
+    http_.route("POST", "/api/ota/check", [this](const HttpRequest&, HttpResponse response) {
         const json params = {{"sections", {"manifest", "mqtt"}}};
-        d_.ota.call("get_state", params, [this, reply](const DaemonLink::Result& result) mutable {
+        d_.ota.call("get_state", params, [this, response](const DaemonLink::Result& result) mutable {
             const char* outcome = "failed";
             const json mqtt = result.ok() ? result.result.value("mqtt", json()) : json();
             if (mqtt.is_object() && mqtt.value("state", json()) == "connected") {
                 outcome = result.result.value("manifest", json()).is_null() ? "latest" : "available";
             }
-            reply.json(200, {{"result", outcome}, {"at", wall_ms()}});
+            response.json(200, {{"result", outcome}, {"at", wall_ms()}});
         });
     });
-    http_.route("POST", "/api/ota/install", [this](const Request& req, Reply reply) {
+    http_.route("POST", "/api/ota/install", [this](const HttpRequest& req, HttpResponse response) {
         const json body = json::parse(req.body.empty() ? "{}" : req.body, nullptr, false);
-        if (!body.is_object()) return reply.error(400, "bad_request");
+        if (!body.is_object()) return response.error(400, "bad_request");
         json params = json::object();
         if (body.contains("url")) {
-            if (!body["url"].is_string()) return reply.error(400, "bad_request");
+            if (!body["url"].is_string()) return response.error(400, "bad_request");
             params["url"] = body["url"];
         }
-        ota_command("install", std::move(params), std::move(reply));
+        ota_command("install", std::move(params), std::move(response));
     });
-    http_.route("POST", "/api/ota/reboot", [this](const Request&, Reply reply) {
-        ota_command("reboot", json::object(), std::move(reply));
+    http_.route("POST", "/api/ota/reboot", [this](const HttpRequest&, HttpResponse response) {
+        ota_command("reboot", json::object(), std::move(response));
     });
-    http_.route("POST", "/api/ota/rollback/dismiss", [this](const Request&, Reply reply) {
-        ota_command("dismiss_rollback", json::object(), std::move(reply));
+    http_.route("POST", "/api/ota/rollback/dismiss", [this](const HttpRequest&, HttpResponse response) {
+        ota_command("dismiss_rollback", json::object(), std::move(response));
     });
-    http_.route("POST", "/api/system/restart", [this](const Request&, Reply reply) { restart(std::move(reply)); });
+    http_.route("POST", "/api/system/restart", [this](const HttpRequest&, HttpResponse response) { restart(std::move(response)); });
 
-    http_.route("PUT", "/api/mqtt", [this](const Request& req, Reply reply) { put_mqtt(req, std::move(reply)); });
-    http_.upload("/api/ota/upload", [this](const Request& req, Reply& reply) { return open_upload(req, reply); });
+    http_.route("PUT", "/api/mqtt", [this](const HttpRequest& req, HttpResponse response) { put_mqtt(req, std::move(response)); });
+    http_.upload("/api/ota/upload", [this](const HttpRequest& req, HttpResponse& response) { return open_upload(req, response); });
 
-    http_.route("POST", "/api/wifi/scan", [this](const Request&, Reply reply) {
-        if (!network_["wifi"].is_object()) return reply.error(404, "not_found");
-        d_.wifi.scan([this, reply](const json& result, WebError error) mutable { wifi_reply(reply, result, error); });
+    http_.route("POST", "/api/wifi/scan", [this](const HttpRequest&, HttpResponse response) {
+        if (!network_["wifi"].is_object()) return response.error(404, "not_found");
+        d_.wifi.scan([this, response](const json& result, WebError error) mutable { send_wifi_result(response, result, error); });
     });
-    http_.route("POST", "/api/wifi/connect", [this](const Request& req, Reply reply) {
-        if (!network_["wifi"].is_object()) return reply.error(404, "not_found");
+    http_.route("POST", "/api/wifi/connect", [this](const HttpRequest& req, HttpResponse response) {
+        if (!network_["wifi"].is_object()) return response.error(404, "not_found");
         const json body = json::parse(req.body, nullptr, false);
         if (!body.is_object() || !body.contains("ssid") || !body["ssid"].is_string() ||
             (body.contains("psk") && !body["psk"].is_string()) ||
             (body.contains("hidden") && !body["hidden"].is_boolean())) {
-            return reply.error(400, "bad_request");
+            return response.error(400, "bad_request");
         }
         d_.wifi.connect(body["ssid"].get<std::string>(), body.value("psk", ""), body.value("hidden", false),
-                        [this, reply](const json& result, WebError error) mutable {
-            wifi_reply(reply, result, error);
+                        [this, response](const json& result, WebError error) mutable {
+            send_wifi_result(response, result, error);
         });
     });
-    http_.route("POST", "/api/wifi/forget", [this](const Request&, Reply reply) {
-        if (!network_["wifi"].is_object()) return reply.error(404, "not_found");
-        d_.wifi.forget([this, reply](const json& result, WebError error) mutable { wifi_reply(reply, result, error); });
+    http_.route("POST", "/api/wifi/forget", [this](const HttpRequest&, HttpResponse response) {
+        if (!network_["wifi"].is_object()) return response.error(404, "not_found");
+        d_.wifi.forget([this, response](const json& result, WebError error) mutable { send_wifi_result(response, result, error); });
     });
 }
 
-void Api::put_settings(const Request& req, Reply reply) {
+void Api::put_settings(const HttpRequest& req, HttpResponse response) {
     const json body = json::parse(req.body, nullptr, false);
-    if (!body.is_object() || body.empty()) return reply.error(400, "bad_request");
+    if (!body.is_object() || body.empty()) return response.error(400, "bad_request");
 
     std::vector<std::pair<std::string, json>> sets;
     std::int64_t interval_s = 0;
     for (const auto& [web, value] : body.items()) {
         if (web == "interval_s") {
-            if (!value.is_number_integer()) return reply.error(400, "invalid_value");
+            if (!value.is_number_integer()) return response.error(400, "invalid_value");
             interval_s = value.get<std::int64_t>();
             if (interval_s != 5 && interval_s != 10 && interval_s != 30 && interval_s != 60) {
-                return reply.error(400, "invalid_value");
+                return response.error(400, "invalid_value");
             }
             continue;
         }
         const char* core = core_key(web);
         // Độ sáng chỉ đổi trên màn hình thiết bị.
-        if (!core || web == "brightness") return reply.error(400, "bad_request");
+        if (!core || web == "brightness") return response.error(400, "bad_request");
         json core_value = web == "dim" ? dim_to_core(value) : value;
-        if (core_value.is_null()) return reply.error(400, "invalid_value");
+        if (core_value.is_null()) return response.error(400, "invalid_value");
         sets.emplace_back(core, std::move(core_value));
     }
 
@@ -588,16 +588,16 @@ void Api::put_settings(const Request& req, Reply reply) {
     struct Job {
         std::vector<std::pair<std::string, json>> sets;
         std::size_t next = 0;
-        Reply reply;
+        HttpResponse response;
         std::function<void()> step;
     };
-    auto job = std::make_shared<Job>(Job{std::move(sets), 0, std::move(reply), {}});
+    auto job = std::make_shared<Job>(Job{std::move(sets), 0, std::move(response), {}});
     std::weak_ptr<Job> weak = job;
     job->step = [this, weak]() {
         auto running = weak.lock();
         if (!running) return;
         if (running->next == running->sets.size()) {
-            running->reply.json(200, {{"settings", web_settings()}});
+            running->response.json(200, {{"settings", web_settings()}});
             running->step = nullptr;
             return;
         }
@@ -605,7 +605,7 @@ void Api::put_settings(const Request& req, Reply reply) {
         d_.settings.call("set", {{"key", key}, {"value", value}, {"source", "web"}},
                          [this, running, key = key, value = value](const DaemonLink::Result& result) {
             if (!result.ok()) {
-                reply_daemon_error(running->reply, result);
+                send_daemon_error(running->response, result);
                 running->step = nullptr;
                 return;
             }
@@ -621,7 +621,7 @@ void Api::put_settings(const Request& req, Reply reply) {
                       [this, job, interval_s](const DaemonLink::Result& result) {
         if (!result.ok()) {
             SN_LOG_WARN("api", "set_interval failed: %s", result.describe());
-            job->reply.error(503, result.error == WebError::unavailable ? "daemon_unavailable" : "telemetry_timeout");
+            job->response.error(503, result.error == WebError::unavailable ? "daemon_unavailable" : "telemetry_timeout");
             job->step = nullptr;
             return;
         }
@@ -632,11 +632,11 @@ void Api::put_settings(const Request& req, Reply reply) {
 }
 
 // Đưa settings về mặc định, rồi báo telemetryd áp dụng chu kỳ đo mặc định ngay.
-void Api::reset_settings(Reply reply) {
-    d_.settings.call("reset", {{"source", "web"}}, [this, reply](const DaemonLink::Result& result) mutable {
+void Api::reset_settings(HttpResponse response) {
+    d_.settings.call("reset", {{"source", "web"}}, [this, response](const DaemonLink::Result& result) mutable {
         if (!result.ok()) {
-            if (result.error != WebError::rejected) return reply.error(503, "daemon_unavailable");
-            return reply.error(500, "save_failed");
+            if (result.error != WebError::rejected) return response.error(503, "daemon_unavailable");
+            return response.error(500, "save_failed");
         }
         settings_ = result.result.value("values", settings_);
         // settingsd chỉ lưu sampling_period_s, telemetryd cần được báo để đổi chu kỳ ngay.
@@ -649,41 +649,41 @@ void Api::reset_settings(Reply reply) {
                 }
             });
         }
-        reply.json(200, {{"settings", web_settings()}});
+        response.json(200, {{"settings", web_settings()}});
     });
 }
 
-void Api::ota_command(const std::string& method, json params, Reply reply, std::chrono::milliseconds timeout) {
-    d_.ota.call(method, std::move(params), [reply](const DaemonLink::Result& result) mutable {
-        if (result.ok()) reply.json(200, json::object());
-        else if (result.code == "invalid_params") reply.error(400, "bad_request");
-        else reply_daemon_error(reply, result);
+void Api::ota_command(const std::string& method, json params, HttpResponse response, std::chrono::milliseconds timeout) {
+    d_.ota.call(method, std::move(params), [response](const DaemonLink::Result& result) mutable {
+        if (result.ok()) response.json(200, json::object());
+        else if (result.code == "invalid_params") response.error(400, "bad_request");
+        else send_daemon_error(response, result);
     }, timeout);
 }
 
-void Api::restart(Reply reply) {
+void Api::restart(HttpResponse response) {
     const std::string ota_state = ota_.is_object() ? ota_.value("state", "") : std::string();
-    if (ota_state == "downloading" || ota_state == "installing") return reply.error(409, "busy");
+    if (ota_state == "downloading" || ota_state == "installing") return response.error(409, "busy");
     SN_LOG_NOTICE("api", "restart requested from web");
-    d_.power.call("reboot", json::object(), [reply](const DaemonLink::Result& result) mutable {
-        if (result.ok()) reply.json(200, json::object());
-        else if (result.code == "reboot_failed") reply.error(500, "reboot_failed");
-        else reply_daemon_error(reply, result);
+    d_.power.call("reboot", json::object(), [response](const DaemonLink::Result& result) mutable {
+        if (result.ok()) response.json(200, json::object());
+        else if (result.code == "reboot_failed") response.error(500, "reboot_failed");
+        else send_daemon_error(response, result);
     }, 30s);
 }
 
-void Api::wifi_reply(Reply reply, const json& result, WebError error) {
+void Api::send_wifi_result(HttpResponse response, const json& result, WebError error) {
     switch (error) {
     case WebError::none:
-        reply.json(200, result.is_null() ? json::object() : result);
+        response.json(200, result.is_null() ? json::object() : result);
         poll_system();
         return;
-    case WebError::unavailable:   return reply.error(503, "daemon_unavailable");
-    case WebError::busy:          return reply.error(409, "busy");
-    case WebError::timeout:       return reply.error(504, "timeout");
-    case WebError::auth_failed:   return reply.error(400, "auth_failed");
+    case WebError::unavailable:   return response.error(503, "daemon_unavailable");
+    case WebError::busy:          return response.error(409, "busy");
+    case WebError::timeout:       return response.error(504, "timeout");
+    case WebError::auth_failed:   return response.error(400, "auth_failed");
     case WebError::rejected:
-    case WebError::invalid_value: return reply.error(400, "invalid_value");
+    case WebError::invalid_value: return response.error(400, "invalid_value");
     }
 }
 
@@ -705,42 +705,42 @@ bool parse_broker(const std::string& body, std::string& host, int& port) {
 
 } // namespace
 
-void Api::put_mqtt(const Request& req, Reply reply) {
+void Api::put_mqtt(const HttpRequest& req, HttpResponse response) {
     std::string host;
     int port = 0;
-    if (!parse_broker(req.body, host, port)) return reply.error(400, "invalid_value");
+    if (!parse_broker(req.body, host, port)) return response.error(400, "invalid_value");
 
     // settingsd phát event settings, telemetryd và otad tự chuyển sang broker mới.
     d_.settings.call("set", {{"key", "mqtt_host"}, {"value", host}, {"source", "web"}},
-                     [this, reply, port](const DaemonLink::Result& host_result) mutable {
-        if (!host_result.ok()) return reply_daemon_error(reply, host_result);
+                     [this, response, port](const DaemonLink::Result& host_result) mutable {
+        if (!host_result.ok()) return send_daemon_error(response, host_result);
         d_.settings.call("set", {{"key", "mqtt_port"}, {"value", port}, {"source", "web"}},
-                         [reply](const DaemonLink::Result& port_result) mutable {
-            if (!port_result.ok()) return reply_daemon_error(reply, port_result);
-            reply.json(200, json::object());
+                         [response](const DaemonLink::Result& port_result) mutable {
+            if (!port_result.ok()) return send_daemon_error(response, port_result);
+            response.json(200, json::object());
         });
     });
 }
 
-std::unique_ptr<UploadSink> Api::open_upload(const Request& req, Reply& reply) {
+std::unique_ptr<UploadSink> Api::open_upload(const HttpRequest& req, HttpResponse& response) {
     const std::string ota_state = ota_.is_object() ? ota_.value("state", "") : std::string();
     if (!d_.ota.up()) {
-        reply.error(503, "daemon_unavailable");
+        response.error(503, "daemon_unavailable");
         return nullptr;
     }
     if (uploading_ || ota_state == "downloading" || ota_state == "installing" || ota_state == "done" ||
         ota_state == "rebooting") {
-        reply.error(409, "busy");
+        response.error(409, "busy");
         return nullptr;
     }
     if (req.content_length <= 0 || req.content_length > kMaxUpload) {
-        reply.error(400, "invalid_file");
+        response.error(400, "invalid_file");
         return nullptr;
     }
     struct statvfs fs{};
     if (::statvfs(opts_.upload_dir.c_str(), &fs) == 0 &&
         static_cast<std::int64_t>(fs.f_bavail) * static_cast<std::int64_t>(fs.f_frsize) < req.content_length + kUploadReserve) {
-        reply.error(507, "no_space");
+        response.error(507, "no_space");
         return nullptr;
     }
 
@@ -763,7 +763,7 @@ std::unique_ptr<UploadSink> Api::open_upload(const Request& req, Reply& reply) {
     file->fd = ::open(file->path.c_str(), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0640);
     if (file->fd < 0) {
         SN_LOG_ERR("api", "cannot create upload file: %s path=%s", log::errstr(errno).c_str(), file->path.c_str());
-        reply.error(500, "upload_failed");
+        response.error(500, "upload_failed");
         return nullptr;
     }
     SN_LOG_NOTICE("api", "upload started size=%lld", static_cast<long long>(file->expected));
@@ -790,62 +790,62 @@ std::unique_ptr<UploadSink> Api::open_upload(const Request& req, Reply& reply) {
         file->discard();
         uploading_ = false;
     };
-    sink->finish = [this, file](Reply upload_reply) {
+    sink->finish = [this, file](HttpResponse upload_response) {
         uploading_ = false;
         if (file->size != file->expected || ::fsync(file->fd) != 0) {
             file->discard();
-            return upload_reply.error(400, "invalid_file");
+            return upload_response.error(400, "invalid_file");
         }
         ::close(file->fd);
         file->fd = -1;
         const std::string version = swu_version(file->head);
         if (version.empty()) {
             file->discard();
-            return upload_reply.error(400, "invalid_file");
+            return upload_response.error(400, "invalid_file");
         }
         SN_LOG_NOTICE("api", "upload finished size=%lld version=%s", static_cast<long long>(file->size),
                       version.c_str());
         json params = {{"file", file->path}};
         if (valid_version(version)) params["version"] = version;
-        d_.ota.call("install", std::move(params), [file, upload_reply](const DaemonLink::Result& result) mutable {
-            if (result.ok()) return upload_reply.json(200, json::object());
+        d_.ota.call("install", std::move(params), [file, upload_response](const DaemonLink::Result& result) mutable {
+            if (result.ok()) return upload_response.json(200, json::object());
             file->discard();
-            if (result.code == "invalid_params") upload_reply.error(400, "invalid_file");
-            else reply_daemon_error(upload_reply, result);
+            if (result.code == "invalid_params") upload_response.error(400, "invalid_file");
+            else send_daemon_error(upload_response, result);
         });
     };
     return sink;
 }
 
-void Api::history(const Request& req, Reply reply) {
-    const std::string range = req.arg("range", "24h");
-    if (!History::valid_range(range)) return reply.error(400, "invalid_value");
+void Api::history(const HttpRequest& req, HttpResponse response) {
+    const std::string range = req.query_value("range", "24h");
+    if (!History::valid_range(range)) return response.error(400, "invalid_value");
 
     const std::int64_t now = wall_ms();
     auto& cached = history_cache_[range];
     if (cached.second.is_null() || now - cached.first > kHistoryTtlMs) {
         json rows = history_.range(range, now);
-        if (rows.is_null()) return reply.error(503, "daemon_unavailable");
+        if (rows.is_null()) return response.error(503, "daemon_unavailable");
         cached = {now, std::move(rows)};
     }
-    reply.json(200, cached.second);
+    response.json(200, cached.second);
 }
 
-void Api::export_rows(const Request& req, Reply reply) {
-    const std::string range = req.arg("range", "24h");
-    if (!History::valid_export(range)) return reply.error(400, "invalid_value");
+void Api::export_rows(const HttpRequest& req, HttpResponse response) {
+    const std::string range = req.query_value("range", "24h");
+    if (!History::valid_export(range)) return response.error(400, "invalid_value");
     std::string body = history_.export_rows(range, wall_ms());
-    if (body.empty()) return reply.error(503, "daemon_unavailable");
-    reply.send(200, std::move(body), "application/json");
+    if (body.empty()) return response.error(503, "daemon_unavailable");
+    response.send(200, std::move(body), "application/json");
 }
 
-void Api::logs(const Request& req, Reply reply) {
-    if (opts_.build != "dev") return reply.error(404, "not_found");
-    const std::string source = req.arg("source", "all");
+void Api::logs(const HttpRequest& req, HttpResponse response) {
+    if (opts_.build != "dev") return response.error(404, "not_found");
+    const std::string source = req.query_value("source", "all");
     if (source != "all" && source != "sensor" && source != "mqtt" && source != "ota") {
-        return reply.error(400, "invalid_value");
+        return response.error(400, "invalid_value");
     }
-    journal_waiters_.emplace_back(source, std::move(reply));
+    journal_waiters_.emplace_back(source, std::move(response));
     if (journal_ && journal_->running()) return;
 
     journal_ = std::make_unique<Process>();
@@ -871,9 +871,9 @@ void Api::logs(const Request& req, Reply reply) {
 void Api::finish_logs(bool journal_ok) {
     auto waiters = std::move(journal_waiters_);
     journal_waiters_.clear();
-    for (auto& [source, reply] : waiters) {
+    for (auto& [source, response] : waiters) {
         if (!journal_ok) {
-            reply.error(503, "daemon_unavailable");
+            response.error(503, "daemon_unavailable");
             continue;
         }
         json entries = json::array();
@@ -882,7 +882,7 @@ void Api::finish_logs(bool journal_ok) {
             entries.push_back(entry);
             if (entries.size() == kMaxLogEntries) break;
         }
-        reply.json(200, {{"entries", std::move(entries)}});
+        response.json(200, {{"entries", std::move(entries)}});
     }
 }
 
