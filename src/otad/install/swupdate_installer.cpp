@@ -17,8 +17,8 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
-#include <initializer_list>
 #include <regex>
+#include <vector>
 
 namespace sensornode::ota {
 
@@ -32,8 +32,37 @@ std::string field(const char* chars, std::size_t max_len) {
     return std::string(chars, strnlen(chars, max_len));
 }
 
-bool contains_any(const std::string& text, std::initializer_list<const char*> needles) {
-    return std::any_of(needles.begin(), needles.end(), [&](const char* n) { return text.find(n) != std::string::npos; });
+const std::regex kHttpErrorPattern(R"(http[^0-9]*[45][0-9][0-9])");   // "HTTP error code 404"
+
+const std::vector<const char*> kSignatureKeywords = {
+    "signature", "signed", "verify", "certificate",
+};
+
+const std::vector<const char*> kChecksumKeywords = {
+    "hash", "sha256", "checksum",
+};
+
+const std::vector<const char*> kIncompatibleKeywords = {
+    "hardware", "compatib",
+};
+
+const std::vector<const char*> kInvalidImageKeywords = {
+    "sw-description", "cpio", "corrupt", "invalid image", "parse", "magic",
+};
+
+const std::vector<const char*> kNetworkKeywords = {
+    "resolve", "connect", "refused", "timed out", "timeout", "unreachable",
+    "network", "recv failure", "failure when receiving", "channel", "curl",
+};
+
+const std::vector<const char*> kWriteKeywords = {
+    "write", "no space", "partition", "device", "mmc", "i/o error",
+};
+
+bool contains_any(const std::string& text, const std::vector<const char*>& keywords) {
+    return std::any_of(keywords.begin(), keywords.end(), [&](const char* keyword) {
+        return text.find(keyword) != std::string::npos;
+    });
 }
 
 class SwupdateInstaller final : public Installer {
@@ -47,15 +76,13 @@ public:
         close_progress();
     }
 
-
     bool start(const std::string& url) override {
-        error_.clear();
         error_code_.clear();
 
         try {
             proc_.start({kSwupdateTool, url});
         } catch (const std::exception& e) {
-            error_ = e.what();
+            SN_LOG_ERR("swupdate", "cannot start %s: %s", kSwupdateTool, e.what());
             return false;
         }
 
@@ -65,36 +92,23 @@ public:
     }
 
 private:
-    /**
-     * Mỗi dòng ERROR của SWUpdate được đổi thành mã lỗi theo từ khoá, dòng ERROR cuối cùng quyết định.
-     * Không khớp mẫu nào thì là unknown, xem docs/PROTOCOL.md.
-     */
     void handle_output(const std::string& line) {
         SN_LOG_INFO("swupdate", "%s", line.c_str());
         if (line.find("ERROR") == std::string::npos) return;
 
         std::string text = line;
-        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return std::tolower(c); });
-        static const std::regex http_status(R"(http[^0-9]*[45][0-9][0-9])");   // "HTTP error code 404"
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) {
+            return std::tolower(c);
+        });
 
-        if (std::regex_search(text, http_status)) {
-            error_code_ = "http_error";
-        } else if (contains_any(text, {"signature", "signed", "verify", "certificate"})) {
-            error_code_ = "signature_error";
-        } else if (contains_any(text, {"hash", "sha256", "checksum"})) {
-            error_code_ = "checksum_error";
-        } else if (contains_any(text, {"hardware", "compatib"})) {
-            error_code_ = "incompatible";
-        } else if (contains_any(text, {"sw-description", "cpio", "corrupt", "invalid image", "parse", "magic"})) {
-            error_code_ = "invalid_image";
-        } else if (contains_any(text, {"resolve", "connect", "refused", "timed out", "timeout", "unreachable",
-                                       "network", "recv failure", "failure when receiving", "channel", "curl"})) {
-            error_code_ = "network_error";
-        } else if (contains_any(text, {"write", "no space", "partition", "device", "mmc", "i/o error"})) {
-            error_code_ = "write_error";
-        } else {
-            error_code_ = "unknown";
-        }
+        if (std::regex_search(text, kHttpErrorPattern))     error_code_ = "http_error";
+        else if (contains_any(text, kSignatureKeywords))    error_code_ = "signature_error";
+        else if (contains_any(text, kChecksumKeywords))     error_code_ = "checksum_error";
+        else if (contains_any(text, kIncompatibleKeywords)) error_code_ = "incompatible";
+        else if (contains_any(text, kInvalidImageKeywords)) error_code_ = "invalid_image";
+        else if (contains_any(text, kNetworkKeywords))      error_code_ = "network_error";
+        else if (contains_any(text, kWriteKeywords))        error_code_ = "write_error";
+        else                                                error_code_ = "unknown";
     }
 
     void handle_exit(const Process::ExitStatus& status) {

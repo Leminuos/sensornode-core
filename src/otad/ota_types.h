@@ -8,7 +8,15 @@
 
 namespace sensornode::ota {
 
-enum class OtaState { idle, downloading, download_failed, installing, install_failed, installed, rebooting };
+enum class OtaState {
+    idle,
+    downloading,
+    download_failed,
+    installing,
+    install_failed,
+    installed,
+    rebooting
+};
 
 const char* state_name(OtaState state);
 

@@ -262,8 +262,11 @@ void Application::handle_install(const RpcRequest& request)
 
 void Application::update_status()
 {
-    systemd::notify(std::string("STATUS=state=") + state_name(ota_.get_state()) +
-                    " sw_version=" + ota_.get_boot().sw_version + " slot=" + ota_.get_boot().running_slot);
+    const std::string state      = std::string("state=") + state_name(ota_.get_state());
+    const std::string sw_version = "sw_version=" + ota_.get_boot().sw_version;
+    const std::string slot       = "slot=" + ota_.get_boot().running_slot;
+
+    systemd::notify("STATUS=" + state + " " + sw_version + " " + slot);
 }
 
 /**

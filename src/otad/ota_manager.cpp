@@ -105,21 +105,27 @@ OtaError OtaManager::dispatch(const Event& event) {
             const std::string& url = event.url;
             const bool from_file = !url.empty() && url.front() == '/';
             if (url.empty() && manifest_.version.empty()) return OtaError::no_update;
+            
             const std::string target = url.empty() ? manifest_.url : url;
             if (!from_file && !is_valid_url(target)) return OtaError::invalid_url;
+            
             if (SystemInfo::read().trial_boot()) return OtaError::trial_boot;
 
-            install_url_     = target;
-            install_source_  = from_file ? "file" : "server";
-            install_version_ = from_file ? file_version_ : ((manifest_.url == target) ? manifest_.version : std::string());
+            std::string version;
+            if (from_file) version = file_version_;
+            else if (target == manifest_.url) version = manifest_.version;
+
             error_.clear();
             percent_  = 0;
+            install_url_     = target;
+            install_source_  = from_file ? "file" : "server";
+            install_version_ = version;
             SN_LOG_NOTICE("ota", "install started url=%s", log::quote(target).c_str());
 
             change_state(from_file ? OtaState::installing : OtaState::downloading);
 
             if (!installer_->start(target)) {
-                SN_LOG_ERR("ota", "cannot start installer: %s", installer_->error().c_str());
+                SN_LOG_ERR("ota", "cannot start installer");
                 dispatch({EventType::install_failed, 0, {}, "start_failed"});
             }
             return OtaError::none;
@@ -333,13 +339,13 @@ bool OtaManager::is_new_version_available(const std::string& manifest_version) c
 }
 
 /**
- * Bật has_new_manifest khi payload là manifest hợp lệ và mới hơn bản đang chạy.
+ * Giữ payload vào new_manifest_ khi nó là manifest hợp lệ và mới hơn bản đang chạy.
  * Với --force-update thì mọi manifest hợp lệ đều được nhận.
  */
 void OtaManager::check_new_manifest(std::string_view payload) {
     using nlohmann::json;
 
-    has_new_manifest_ = false;
+    new_manifest_ = {};
 
     if (payload.size() > kMaxManifestSize) {
         SN_LOG_WARN("ota", "manifest rejected: payload too large size=%zu", payload.size());
@@ -393,8 +399,7 @@ void OtaManager::check_new_manifest(std::string_view payload) {
     // --force-update: nhận mọi manifest hợp lệ, không so version.
     if (force_update_) {
         SN_LOG_INFO("ota", "manifest accepted (force-update) version=%s", manifest.version.c_str());
-        new_manifest_     = std::move(manifest);
-        has_new_manifest_ = true;
+        new_manifest_ = std::move(manifest);
         return;
     }
 
@@ -408,17 +413,17 @@ void OtaManager::check_new_manifest(std::string_view payload) {
         return;
     }
 
-    new_manifest_     = std::move(manifest);
-    has_new_manifest_ = true;
+    new_manifest_ = std::move(manifest);
 }
 
 void OtaManager::set_manifest() {
-    if (!has_new_manifest_) return;
+    if (!has_new_manifest()) return;
 
-    has_new_manifest_ = false;
-    if (new_manifest_ == manifest_) return;
+    Manifest manifest = std::move(new_manifest_);
+    new_manifest_ = {};
+    if (manifest == manifest_) return;
 
-    manifest_ = new_manifest_;
+    manifest_ = std::move(manifest);
     if (on_manifest_changed_) on_manifest_changed_();
 }
 

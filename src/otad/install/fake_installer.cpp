@@ -24,7 +24,6 @@ public:
      * Đường dẫn file bắt đầu bằng '/' thì bỏ qua giai đoạn tải như SWUpdate thật.
      */
     bool start(const std::string& url) override {
-        error_.clear();
         fail_download_ = url.find("fail-download") != std::string::npos;
         fail_install_  = !fail_download_ && url.find("fail") != std::string::npos;
         progress_ = !url.empty() && url.front() == '/' ? EventType::install_progress : EventType::download_progress;
