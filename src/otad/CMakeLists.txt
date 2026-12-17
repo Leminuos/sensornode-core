@@ -4,11 +4,9 @@ pkg_check_modules(UBOOTENV REQUIRED IMPORTED_TARGET libubootenv)
 
 add_library(otad_core STATIC
     ota_manager.cpp
-    rollback.cpp
     system_info.cpp
     install/fake_installer.cpp
     install/swupdate_installer.cpp
-    install/swupdate_progress.cpp
 )
 
 find_path(SWUPDATE_INCLUDE_DIR progress_ipc.h)

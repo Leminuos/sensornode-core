@@ -1,5 +1,6 @@
 #include "otad/ota_manager.h"
 
+#include "common/core/atomic_file.h"
 #include "common/core/log.h"
 
 #include <nlohmann/json.hpp>
@@ -11,6 +12,9 @@
 #include <cctype>
 #include <cerrno>
 #include <exception>
+#include <filesystem>
+#include <fstream>
+#include <system_error>
 #include <vector>
 
 namespace sensornode::ota {
@@ -62,7 +66,7 @@ bool is_valid_url(const std::string& url) {
  * Đọc trạng thái A/B lúc khởi động. Đã cài xong mà chưa reboot thì bắt đầu ở installed.
  */
 OtaManager::OtaManager(bool fake_installer, std::string pending_path)
-    : marker_(std::move(pending_path)) {
+    : pending_path_(std::move(pending_path)) {
     boot_ = SystemInfo::read();
 
     if (fake_installer) {
@@ -76,7 +80,7 @@ OtaManager::OtaManager(bool fake_installer, std::string pending_path)
 
     if (boot_.reboot_pending()) state_ = OtaState::installed;
 
-    rolled_back_ = marker_.check(boot_);
+    rolled_back_ = check_rollback();
 
     installer_->on_event([this](const Event& event) { dispatch(event); });
     
@@ -160,7 +164,7 @@ OtaError OtaManager::dispatch(const Event& event) {
     case EventType::install_ok:
         if (working) {
             SN_LOG_NOTICE("ota", "install succeeded url=%s", log::quote(install_url_).c_str());
-            marker_.record(install_version_);
+            record_pending_version(install_version_);
             remove_uploaded();
             change_state(OtaState::installed);
 
@@ -225,9 +229,52 @@ void OtaManager::remove_uploaded() {
 void OtaManager::dismiss_rollback() {
     if (rolled_back_.empty()) return;
 
-    marker_.clear();
+    clear_pending_version();
     rolled_back_.clear();
     if (on_rollback_changed_) on_rollback_changed_();
+}
+
+void OtaManager::record_pending_version(const std::string& version) {
+    if (pending_path_.empty() || version.empty()) return;
+
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(pending_path_).parent_path(), ec);
+    if (const int rc = write_file_atomic(pending_path_, version + "\n")) {
+        SN_LOG_ERR("ota", "cannot record pending version: %s path=%s", log::errstr(rc).c_str(), pending_path_.c_str());
+    }
+}
+
+/**
+ * Gọi lúc khởi động. Trả về version bị rollback, file giữ tới khi dismiss_rollback.
+ */
+std::string OtaManager::check_rollback() {
+    if (pending_path_.empty()) return {};
+
+    std::string pending;
+    std::ifstream(pending_path_) >> pending;
+    if (pending.empty()) return {};
+
+    // Đang chờ reboot hoặc đang boot thử: chưa biết kết quả.
+    if (boot_.ustate != 0 || boot_.sw_version.empty()) return {};
+
+    if (boot_.sw_version == pending) {
+        SN_LOG_INFO("ota", "update committed version=%s", pending.c_str());
+        clear_pending_version();
+        return {};
+    }
+
+    SN_LOG_WARN("ota", "update rolled back version=%s running=%s", pending.c_str(), boot_.sw_version.c_str());
+    return pending;
+}
+
+void OtaManager::clear_pending_version() {
+    if (pending_path_.empty()) return;
+
+    std::error_code ec;
+    std::filesystem::remove(pending_path_, ec);
+    if (ec) {
+        SN_LOG_ERR("ota", "cannot remove pending version: %s path=%s", ec.message().c_str(), pending_path_.c_str());
+    }
 }
 
 void OtaManager::change_state(OtaState state) {

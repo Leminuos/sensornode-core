@@ -3,7 +3,6 @@
 #include "common/core/process.h"
 #include "otad/install/installer.h"
 #include "otad/ota_types.h"
-#include "otad/rollback.h"
 #include "otad/system_info.h"
 
 #include <cstdint>
@@ -71,13 +70,21 @@ private:
     void update_percent(int percent);
     void notify_ota() { if (on_ota_changed_) on_ota_changed_(); }
 
+    /**
+     * U-Boot rollback chỉ đặt lại ustate=0 nên otad tự ghi version đang thử ra pending_path_
+     * để lần boot sau biết bản đó có được commit không. pending_path_ rỗng thì tắt.
+     */
+    void record_pending_version(const std::string& version);
+    std::string check_rollback();
+    void clear_pending_version();
+
     static std::vector<std::uint64_t> parse_version(const std::string& version);
     bool is_new_version_available(const std::string& manifest_version) const;
 
     SystemStatus               boot_;
     std::unique_ptr<Installer> installer_;
     Process                    reboot_;
-    RollbackMarker             marker_;
+    std::string          pending_path_;
     bool                       force_update_ = false;
     std::string                upload_dir_;
     std::string                file_version_;   // version của install_file đang chờ dispatch
