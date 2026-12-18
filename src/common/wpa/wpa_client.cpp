@@ -32,7 +32,7 @@ bool fill_addr(sockaddr_un& addr, const std::string& path) {
 
 } // namespace
 
-WpaClient::WpaClient(std::string ctrl_path, std::string local_dir)
+WpaClient::WpaClient(std::string local_dir, std::string ctrl_path)
     : ctrl_path_(std::move(ctrl_path)),
       local_dir_(std::move(local_dir)),
       retry_timer_([this](std::uint64_t) { try_open(); }),
@@ -147,7 +147,7 @@ void WpaClient::lost(const char* why) {
 
 // Hàm này gửi lệnh cmd tới wpa_supplicant và khi có kết quả thì gọi reply handler
 void WpaClient::request(std::string cmd, ReplyHandler on_reply, std::chrono::milliseconds timeout) {
-    if (!up()) {
+    if (!connected()) {
         on_reply(false, "unavailable");
         return;
     }
@@ -157,7 +157,7 @@ void WpaClient::request(std::string cmd, ReplyHandler on_reply, std::chrono::mil
 
 // Gửi các request trong hàng đợi tới socket lệnh
 void WpaClient::send_next() {
-    if (busy_ || queue_.empty() || !up()) return; // đang chờ reply, hàng rỗng hoặc chưa kết nối
+    if (busy_ || queue_.empty() || !connected()) return; // đang chờ reply, hàng rỗng hoặc chưa kết nối
     const Pending& next = queue_.front();
     if (::send(cmd_fd_, next.cmd.data(), next.cmd.size(), 0) < 0) {
         lost(std::strerror(errno));

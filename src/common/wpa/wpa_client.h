@@ -21,19 +21,19 @@ public:
     using ReplyHandler = std::function<void(bool replied, const std::string& reply)>;
     using EventHandler = std::function<void(const std::string& event)>;
 
-    /* ctrl_path: socket của interface, vd /run/wpa_supplicant/wlan0.
-     * local_dir: thư mục để client tạo socket của riêng mình
+    /* local_dir: thư mục để client tạo socket của riêng mình
+     * ctrl_path: socket của interface.
      */
-    explicit WpaClient(std::string ctrl_path, std::string local_dir = "/tmp");
+    explicit WpaClient(std::string local_dir, std::string ctrl_path = "/run/wpa_supplicant/wlan0");
     ~WpaClient();
 
     WpaClient(const WpaClient&) = delete;
     WpaClient& operator=(const WpaClient&) = delete;
 
-    void on_event(EventHandler handler) { on_event_ = std::move(handler); }
+    void set_event_handler(EventHandler handler) { on_event_ = std::move(handler); }
     void start();
 
-    bool up() const noexcept { return cmd_fd_ >= 0 && ev_fd_ >= 0; }
+    bool connected() const noexcept { return cmd_fd_ >= 0 && ev_fd_ >= 0; }   // cả socket lệnh và socket sự kiện đã mở
 
     void request(std::string cmd, ReplyHandler on_reply, std::chrono::milliseconds timeout = std::chrono::seconds(3));
 
