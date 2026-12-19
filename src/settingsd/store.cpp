@@ -119,16 +119,32 @@ void Store::load() {
     }
 }
 
-SettingsError Store::set(const std::string& key, const json& value) {
+SettingsError Store::check(const std::string& key, const json& value) {
     const Spec* spec = find_spec(key);
     if (!spec) return SettingsError::unknown_key;
     if (!valid(*spec, value)) return SettingsError::invalid_value;
+    return SettingsError::none;
+}
 
-    if (values_[key] != value) {
-        values_[key] = value;
-        dirty_ = true;
-        save_timer_.start_oneshot(kSaveDelay);
+void Store::write(const std::string& key, const json& value) {
+    if (values_[key] == value) return;
+    values_[key] = value;
+    dirty_ = true;
+    save_timer_.start_oneshot(kSaveDelay);
+}
+
+SettingsError Store::set(const std::string& key, const json& value) {
+    const SettingsError err = check(key, value);
+    if (err == SettingsError::none) write(key, value);
+    return err;
+}
+
+SettingsError Store::set_many(const json& values) {
+    for (const auto& [key, value] : values.items()) {
+        const SettingsError err = check(key, value);
+        if (err != SettingsError::none) return err;
     }
+    for (const auto& [key, value] : values.items()) write(key, value);
     return SettingsError::none;
 }
 

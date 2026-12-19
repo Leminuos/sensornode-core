@@ -21,11 +21,19 @@ public:
 
     SettingsError set(const std::string& key, const nlohmann::json& value);
 
+    /**
+     * Kiểm tra mọi key trước, chỉ ghi khi tất cả hợp lệ: lỗi thì không key nào bị đổi.
+     */
+    SettingsError set_many(const nlohmann::json& values);
+
     bool reset();
 
     void flush();
 
 private:
+    static SettingsError check(const std::string& key, const nlohmann::json& value);
+    void write(const std::string& key, const nlohmann::json& value);
+
     void load_defaults();
     void load();
     bool save();

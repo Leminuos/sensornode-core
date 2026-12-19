@@ -23,6 +23,7 @@ private:
     void on_signal(int signo);
 
     void handle_set(const RpcRequest& request);
+    void handle_set_many(const RpcRequest& request);
     void handle_reset(const RpcRequest& request);
     void send_settings_event(const nlohmann::json& source);
 

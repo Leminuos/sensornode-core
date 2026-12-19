@@ -496,7 +496,7 @@ sequenceDiagram
 
 Event không liệt kê key nào vừa đổi, client tự so `values` mới với bản đang giữ. `source` giúp client bỏ qua event do chính nó gây ra: khi người dùng kéo thanh trượt nhanh, event của giá trị cũ đến trễ không được ghi đè lên giá trị đang kéo.
 
-Event được gửi tới mọi client, kể cả client vừa gọi method và đến sau response. `set` với đúng giá trị đang có thì không có event.
+Event được gửi tới mọi client, kể cả client vừa gọi method và đến sau response. `set` hoặc `set_many` với đúng giá trị đang có thì không có event.
 
 ### Method `set`
 
@@ -533,6 +533,41 @@ Event được gửi tới mọi client, kể cả client vừa gọi method và
 | `invalid_params` | Thiếu `key` hoặc `value`, `value` sai kiểu hoặc ngoài khoảng, `source` dài quá 16 ký tự |
 
 Giá trị mới được ghi xuống file sau 2 giây không có thay đổi nào khác, và khi daemon dừng.
+
+### Method `set_many`
+
+Đổi nhiều thông số trong một lần. settingsd kiểm tra mọi key trước: có một key sai thì không key nào bị đổi. Chỉ gửi một event `settings` cho cả lần đổi.
+
+```json
+{
+    "type": "request",
+    "request_id": 3,
+    "method": "set_many",
+    "params": {
+        "values": {
+            "mqtt_host": "192.168.1.10",
+            "mqtt_port": 1884
+        },
+        "source": "web"
+    }
+}
+
+{
+    "type": "response",
+    "request_id": 3,
+    "result": {}
+}
+```
+
+| Param | Kiểu | Bắt buộc | Ý nghĩa |
+|---|---|---|---|
+| `values` | object | Có | Key và giá trị mới, ít nhất một key. Mỗi giá trị theo quy tắc như `set` |
+| `source` | string | Không | Như `source` của `set` |
+
+| `error` | Nguyên nhân |
+|---|---|
+| `unknown_key` | Có key không nằm trong bảng thông số |
+| `invalid_params` | `values` không phải object hoặc rỗng, có giá trị sai kiểu hoặc ngoài khoảng, `source` dài quá 16 ký tự |
 
 ### Method `reset`
 

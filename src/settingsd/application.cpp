@@ -42,8 +42,9 @@ Application::Application(const std::string& settings_path)
     });
 
     server_.add_state("settings", [this] { return json{{"values", store_.values()}}; });
-    server_.add_method("set",   [this](const RpcRequest& request) { handle_set(request); });
-    server_.add_method("reset", [this](const RpcRequest& request) { handle_reset(request); });
+    server_.add_method("set",      [this](const RpcRequest& request) { handle_set(request); });
+    server_.add_method("set_many", [this](const RpcRequest& request) { handle_set_many(request); });
+    server_.add_method("reset",    [this](const RpcRequest& request) { handle_reset(request); });
 }
 
 Application::~Application()
@@ -123,6 +124,38 @@ void Application::handle_set(const RpcRequest& request)
 
     server_.send_response(request, RpcResponse::ok());
     if (changed) send_settings_event(source);
+}
+
+/**
+ * Đổi nhiều key trong một lần: hoặc đổi hết hoặc không đổi key nào và chỉ gửi một event settings.
+ */
+void Application::handle_set_many(const RpcRequest& request)
+{
+    const json values = request.params.value("values", json());
+    json source;
+
+    if (!values.is_object() || values.empty()) {
+        server_.send_response(request, RpcResponse::fail("invalid_params"));
+        return;
+    }
+    if (!read_source(request.params, source)) {
+        server_.send_response(request, RpcResponse::fail("invalid_params"));
+        return;
+    }
+
+    const json before = store_.values();
+    const SettingsError err = store_.set_many(values);
+    if (err == SettingsError::unknown_key) {
+        server_.send_response(request, RpcResponse::fail("unknown_key"));
+        return;
+    }
+    if (err == SettingsError::invalid_value) {
+        server_.send_response(request, RpcResponse::fail("invalid_params"));
+        return;
+    }
+
+    server_.send_response(request, RpcResponse::ok());
+    if (store_.values() != before) send_settings_event(source);
 }
 
 /**
