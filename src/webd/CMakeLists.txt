@@ -11,10 +11,22 @@ find_package(nlohmann_json 3.10 REQUIRED)
 add_executable(sensornode-webd
     application.cpp
     main.cpp
-    api.cpp
-    daemon_link.cpp
+    api/data_api.cpp
+    api/http_errors.cpp
+    api/journal.cpp
+    api/ota_api.cpp
+    api/settings_api.cpp
+    api/swu_upload.cpp
+    api/system_api.cpp
+    api/wifi_api.cpp
     history.cpp
     http_server.cpp
+    ipc/daemon_client.cpp
+    model/network_model.cpp
+    model/ota_model.cpp
+    model/power_model.cpp
+    model/settings_model.cpp
+    model/telemetry_model.cpp
     sysinfo.cpp
     wifi.cpp
 )

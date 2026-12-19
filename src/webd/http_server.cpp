@@ -463,7 +463,24 @@ bool HttpServer::send_error(MHD_Connection* conn, int status, const char* code) 
     return send_response(conn, status, to_body({{"error", code}}), kJson);
 }
 
-void HttpServer::sse_send(SseId id, std::string_view event, std::string_view data) {
+void HttpServer::sse_send(SseId id, std::string_view event, const nlohmann::json& data) {
+    queue_sse(id, event, to_body(data));
+}
+
+void HttpServer::sse_broadcast(std::string_view event, const nlohmann::json& data) {
+    /**
+     * Không ai listen thì không cần dump JSON
+     */
+    if (sse_.empty()) return;
+    const std::string body = to_body(data);
+
+    std::vector<SseId> ids;
+    ids.reserve(sse_.size());
+    for (const auto& [id, client] : sse_) ids.push_back(id);
+    for (const SseId id : ids) queue_sse(id, event, body);
+}
+
+void HttpServer::queue_sse(SseId id, std::string_view event, std::string_view data) {
     const auto it = sse_.find(id);
     if (it == sse_.end()) return;
     SseClient& client = *it->second;
@@ -480,13 +497,6 @@ void HttpServer::sse_send(SseId id, std::string_view event, std::string_view dat
         client.suspended = false;
         resume(client.conn);
     }
-}
-
-void HttpServer::sse_broadcast(std::string_view event, std::string_view data) {
-    std::vector<SseId> ids;
-    ids.reserve(sse_.size());
-    for (const auto& [id, client] : sse_) ids.push_back(id);
-    for (const SseId id : ids) sse_send(id, event, data);
 }
 
 void HttpServer::run_mhd() {

@@ -134,7 +134,7 @@ std::int64_t SystemInfo::mtime_ms(const std::string& path) {
     return static_cast<std::int64_t>(sb.st_mtim.tv_sec) * 1000 + sb.st_mtim.tv_nsec / 1000000;
 }
 
-std::string SystemInfo::read_build() {
+std::string SystemInfo::read_image_type() {
     return os_release_value("/etc/os-release", "ID") == "sensornode" ? "product" : "dev";
 }
 
@@ -144,7 +144,7 @@ json SystemInfo::read_device() {
         {"has_display", false},
         {"display", nullptr},
         {"kernel", nullptr},
-        {"build", read_build()}
+        {"build", read_image_type()}
     };
 
     const std::string model = read_line("/proc/device-tree/model");

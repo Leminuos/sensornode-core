@@ -1,6 +1,5 @@
 #include "common/core/log.h"
 #include "webd/application.h"
-#include "webd/sysinfo.h"
 
 #include "git_version.h"
 
@@ -35,7 +34,6 @@ void print_usage()
         "  -b, --bind ADDR              IPv4 address to listen on (default: 0.0.0.0)\n"
         "  -p, --port PORT              HTTP port (default: 80)\n"
         "  -d, --db-path PATH           telemetry database, opened read-only (default: /data/telemetry/telemetry.db)\n"
-        "      --build dev|product      override the build read from /etc/os-release\n"
         "      --upload-dir DIR         where uploaded .swu files go, shared with otad\n"
         "                               (default: /var/lib/sensornode-ota/upload)\n"
         "  -h, --help                   show this help\n"
@@ -44,8 +42,7 @@ void print_usage()
 }
 
 enum LongOnly {
-    kBuild = 256,
-    kUploadDir,
+    kUploadDir = 256,
 };
 
 } // namespace
@@ -60,7 +57,6 @@ int main(int argc, char* argv[])
         {"bind",             required_argument, nullptr, 'b'},
         {"port",             required_argument, nullptr, 'p'},
         {"db-path",          required_argument, nullptr, 'd'},
-        {"build",            required_argument, nullptr, kBuild},
         {"upload-dir",       required_argument, nullptr, kUploadDir},
         {"help",             no_argument,       nullptr, 'h'},
         {"version",          no_argument,       nullptr, 'v'},
@@ -80,13 +76,6 @@ int main(int argc, char* argv[])
             cfg.port = static_cast<int>(v);
             break;
         case 'd': cfg.db_path = optarg; break;
-        case kBuild:
-            cfg.build = optarg;
-            if (cfg.build != "dev" && cfg.build != "product") {
-                std::fprintf(stderr, "%s: --build must be dev or product\n", argv[0]);
-                return 2;
-            }
-            break;
         case kUploadDir:  cfg.upload_dir = optarg; break;
         case 'h':
             print_usage();
@@ -112,13 +101,11 @@ int main(int argc, char* argv[])
         return 2;
     }
 
-    if (cfg.build.empty()) cfg.build = sensornode::web::SystemInfo::read_build();
-
     try {
         sensornode::log::init();
 
         SN_LOG_NOTICE("main", "starting version=%s git=%s pid=%d", SENSORNODE_VERSION, SENSORNODE_GIT, static_cast<int>(getpid()));
-        SN_LOG_INFO("main", "config build=%s db=%s", cfg.build.c_str(), cfg.db_path.c_str());
+        SN_LOG_INFO("main", "config db=%s", cfg.db_path.c_str());
 
         sensornode::web::Application app(cfg);
         app.run();

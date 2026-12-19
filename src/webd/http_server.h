@@ -68,9 +68,8 @@ public:
     void upload(const std::string& path, UploadOpenHandler on_open);
 
     void sse(const std::string& path, SseOpenHandler on_open);
-    void sse_send(SseId id, std::string_view event, std::string_view data);
-    void sse_broadcast(std::string_view event, std::string_view data);
-    std::size_t sse_count() const noexcept { return sse_.size(); }
+    void sse_send(SseId id, std::string_view event, const nlohmann::json& data);
+    void sse_broadcast(std::string_view event, const nlohmann::json& data);
 
 private:
     friend class HttpResponse;
@@ -94,6 +93,7 @@ private:
     bool finish_upload(MHD_Connection* conn, RequestContext& ctx);
     bool serve_static(MHD_Connection* conn, const std::string& url_path);
     bool open_sse(MHD_Connection* conn);
+    void queue_sse(SseId id, std::string_view event, std::string_view data);
 
     ResponseState new_response(MHD_Connection* conn);
     bool send_or_suspend(MHD_Connection* conn, const ResponseState& state);
